@@ -46,6 +46,17 @@ RR.main = (function () {
         return got;
     }
 
+    // True when the game may keep running above 1×. With the slowdown setting off, any waiting
+    // prompt is resolved the same way an ignored one would be (the safe choice, or the best one
+    // with Scrying Pool / Seasoned Instinct).
+    let promptHold = false;
+    function autoResolvePrompts(s) {
+        if (!s.opportunities.length) return true;
+        if (s.settings.promptSlowdown !== false) return false;
+        for (const o of s.opportunities.slice()) M.act.resolveOpportunity(s, o.id, null, true);
+        return true;
+    }
+
     function setSpeed(v) {
         const s = S.current;
         if (v > 1 && s.persist.timeShards <= 0 && !dev) return;
@@ -59,8 +70,11 @@ RR.main = (function () {
         last = now;
         if (real > OFFLINE_THRESHOLD) { grantOffline(s, real, true); real = 0; }
         real = Math.min(real, OFFLINE_THRESHOLD);
-        // time shard burn
         let speed = s.settings.speed || 1;
+        // Prompts at high speed: either hold at 1× until answered (default), or auto-resolve them.
+        if (speed > 1 && !autoResolvePrompts(s)) speed = 1;
+        promptHold = (s.settings.speed || 1) > 1 && speed === 1;
+        // time shard burn
         if (speed > 1 && !dev) {
             const cost = shardCost(speed) * real;
             if (s.persist.timeShards >= cost) s.persist.timeShards -= cost;
@@ -72,6 +86,7 @@ RR.main = (function () {
         const realPerStep = speed > 0 ? STEP / speed : STEP;
         while (acc >= STEP && steps < 6000) { M.step(s, STEP, realPerStep); acc -= STEP; steps++; }
         if (steps >= 6000) acc = 0;
+        if (speed > 1) autoResolvePrompts(s); // catch prompts that opened during this tick's steps
         if (now - lastUi > 150) { lastUi = now; UI.refresh(); }
         if (now - lastSave > 10000) { lastSave = now; S.save(s); }
         if (now - lastMusic > 1000) { lastMusic = now; updateMusic(s); }
@@ -124,7 +139,7 @@ RR.main = (function () {
         document.addEventListener('visibilitychange', () => { if (document.hidden) S.save(S.current); });
     }
 
-    return { start, SPEEDS, shardCost, setSpeed, replaceState, devAction, dev };
+    return { start, SPEEDS, shardCost, setSpeed, replaceState, devAction, dev, get promptHold() { return promptHold; } };
 })();
 
 // Scripts are added by a cache-busting loader, so the page may already be ready.

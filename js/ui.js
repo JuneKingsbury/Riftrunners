@@ -90,7 +90,7 @@ RR.ui = (function () {
         elite: 'Elite: a tougher pack led by an affixed leader (Riftbreakers elite affixes). Better item and relic drops.',
         chest: 'Chest: one or two rolls on the realm loot table, plus gold.',
         trap: 'Trap: damages a random adventurer. Rangers can spot and disarm traps.',
-        opportunity: 'Opportunity: a choice you get ~14s to make. Ignored ones take the safe option.',
+        opportunity: 'Opportunity: a choice you get ~14s to make. Ignored ones take the safe option. Above 1× the game slows to 1× while one waits (toggle under Time Shards).',
         boss: 'Boss: a multi-phase fight with guaranteed bonus loot and a chance at unique gear.',
     };
     function memberTip(c, m) {
@@ -220,6 +220,28 @@ RR.ui = (function () {
             if (k === 'expeditions' && s.opportunities.length) badge = `<span class="badge" style="background:var(--gold)">!</span>`;
             return `<button data-act="tab" data-k="${k}"${tip(TAB_TIP[k])} class="${tab === k ? 'active' : ''}">${label}${badge}</button>`;
         }).join(''));
+        updateTabFades();
+    }
+    // On narrow screens the tab strip scrolls sideways; fade whichever edge has more tabs past it.
+    function updateTabFades() {
+        const el = $('#tabs'); if (!el) return;
+        const max = el.scrollWidth - el.clientWidth;
+        el.classList.toggle('more-l', el.scrollLeft > 8);
+        el.classList.toggle('more-r', el.scrollLeft < max - 8);
+    }
+    function setupTabStrip() {
+        const el = $('#tabs');
+        el.addEventListener('scroll', updateTabFades, { passive: true });
+        window.addEventListener('resize', updateTabFades);
+        // Let a vertical mouse wheel scroll the strip sideways when it overflows.
+        el.addEventListener('wheel', e => {
+            if (el.scrollWidth <= el.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+            el.scrollLeft += e.deltaY; e.preventDefault();
+        }, { passive: false });
+    }
+    function revealActiveTab() {
+        const b = $('#tabs button.active');
+        if (b) b.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
     }
 
     // ── Sidebar ──────────────────────────────────────────────────────────────
@@ -230,11 +252,16 @@ RR.ui = (function () {
         const sp = s.settings.speed || 1;
         const speeds = RR.main.SPEEDS;
         const cap = S.shardCap(s);
+        const slow = s.settings.promptSlowdown !== false;
         setHTML($('#time-panel'), `
             <h3 style="display:flex;justify-content:space-between"><span data-tip="Earned while the game is closed (1 per offline second). Spend them to run the game faster.">⧗ Time Shards</span><button class="small" data-act="mute"${tip(s.settings.muted ? 'Sound is muted. Click to unmute.' : 'Mute music and sound. Volumes are in Settings.')}>${s.settings.muted ? '🔇' : '🔊'}</button></h3>
             <div class="shards"><span class="n">${U.fmt(P.timeShards)}</span><span class="dim">/ ${U.fmt(cap)}</span></div>
             <div class="speeds">${speeds.map(v => `<button class="small ${sp === v ? 'on' : ''}" data-act="speed" data-v="${v}"${tip(v === 1 ? 'Normal speed. Costs nothing.' : `Run the whole game ${v}× faster.\nCosts ${RR.main.shardCost(v)} Time Shard${RR.main.shardCost(v) > 1 ? 's' : ''} per real second\n(${U.fmtTime(P.timeShards / RR.main.shardCost(v))} at your current bank).`)} ${v > 1 && P.timeShards <= 0 && !RR.main.dev ? 'disabled' : ''}>${v}×</button>`).join('')}</div>
-            <div class="info">${sp > 1 ? `Burning <b>${U.fmt(RR.main.shardCost(sp))}</b>/s (${U.fmtTime(P.timeShards / RR.main.shardCost(sp))} left)` : 'Running at normal speed.'}</div>`);
+            <div class="info">${RR.main.promptHold ? `<span class="gold">Held at 1× until you answer the Opportunity.</span> No shards spent.`
+                : sp > 1 ? `Burning <b>${U.fmt(RR.main.shardCost(sp))}</b>/s (${U.fmtTime(P.timeShards / RR.main.shardCost(sp))} left)` : 'Running at normal speed.'}</div>
+            <button class="small ${slow ? 'on' : ''}" data-act="promptSlowdown" style="margin-top:6px;width:100%"${tip(slow
+                ? 'On: while an Opportunity is waiting, the game drops to 1× (no shards spent) and returns to your speed once you answer.\nClick to turn off.'
+                : 'Off: above 1×, Opportunities are answered automatically, the same way an ignored one would be (the safe choice, or the best one with Scrying Pool / Seasoned Instinct).\nClick to turn on.')}>${slow ? '⏸ Slow to 1× for choices' : '⏩ Auto-choose above 1×'}</button>`);
         setHTML($('#mb-stats'), `<span class="gold">${icon('gold', 16)} ${U.fmt(s.resources.gold)}</span> <span class="blue"${tip('Time Shards')}>⧗ ${U.fmt(P.timeShards)}</span>${sp > 1 ? ` <span class="pill">${sp}×</span>` : ''}${s.buffs.length ? ` <span class="gold">✦ ${s.buffs[0].name}</span>` : ''}${s.opportunities.length ? ' <span class="badge-new" style="background:var(--gold)">!</span>' : ''} <button class="small" data-act="mute" style="margin-left:auto">${s.settings.muted ? '🔇' : '🔊'}</button>`);
         setHTML($('#buffs'), s.buffs.map(b => `<div class="buff"${tip(`${b.name}\n${({ frenzy: 'All loot and gold from every source is tripled (×3) while active.', haste: 'Parties walk between encounters twice as fast.' })[b.key] || ''}\nEnds in ${Math.ceil(b.until - s.time)}s of game time.`)}><span>✦ ${b.name}</span><span>${Math.ceil(b.until - s.time)}s</span></div>`).join(''));
         // resources with per-minute rates (sampled)
@@ -886,8 +913,9 @@ RR.ui = (function () {
         const SND = { tab: 'panel', editParty: 'panel', relics: 'panel', skills: 'panel', gearSlot: 'panel', closeModal: 'panel', craft: 'craft', enchant: 'enchant', equipItem: 'equip', equipBest: 'equip', equipAll: 'equip', build: 'build', project: 'project', learn: 'skill_learned', upgrade: 'skill_learned', promote: 'promote', recruit: 'notify', sell: 'coins', opp: 'event', salvage: 'craft', collapseYes: 'rift_travel' };
         RR.sound?.play(SND[d.act] || 'click');
         switch (d.act) {
-            case 'tab': tab = d.k; document.body.classList.remove('sidebar-open'); $('#view').scrollTop = 0; refresh(true); return;
+            case 'tab': tab = d.k; document.body.classList.remove('sidebar-open'); $('#view').scrollTop = 0; refresh(true); revealActiveTab(); return;
             case 'speed': RR.main.setSpeed(+d.v); break;
+            case 'promptSlowdown': s.settings.promptSlowdown = s.settings.promptSlowdown === false; break;
             case 'compact': s.settings.compactLanes = !s.settings.compactLanes; laneSig = ''; break;
             case 'tier': { const p = s.parties.find(q => q.id === pid); M.act.setTier(s, pid, p.tier + (+d.d)); if (p.realm) { p.seenTiers = p.seenTiers || {}; p.seenTiers[p.realm] = Math.max(p.seenTiers[p.realm] || 1, p.tier); } break; }
             case 'tierMax': { const p = s.parties.find(q => q.id === pid); const ut = M.realmStats(s, p.realm).unlockedTier; M.act.setTier(s, pid, ut); p.seenTiers = p.seenTiers || {}; p.seenTiers[p.realm] = ut; toast(`${p.name} heads to Tier ${ut}.`); break; }
@@ -1008,6 +1036,7 @@ RR.ui = (function () {
         document.addEventListener('change', onChange);
         setupTooltip();
         setupTouch();
+        setupTabStrip();
         refresh(true);
     }
 
