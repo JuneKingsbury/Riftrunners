@@ -1047,12 +1047,39 @@ ${U.fmt(h.g)} gold per hour`)}><rect x="${(X(h.t) - bw / 2).toFixed(1)}" y="${T}
             <div class="row-flex statline" style="margin-top:6px">Music: ${[['summer', 'Summer theme', "Rifthold's summer season theme, all the time."], ['seasons', 'Season rotation', "Rifthold's four season themes, changing every 30 game minutes."], ['realms', 'Realm tracks', 'Each realm\'s expedition track, following the company on screen.']].map(([k, n, d]) => `<button class="small ${(se.musicMode || 'summer') === k ? 'on' : ''}" data-act="musicMode" data-k="${k}"${tip(d)}>${n}</button>`).join('')}</div>
             <p class="dim"> Battle sounds only play for lanes you can see; big moments (rare finds, relics, bosses, level-ups, glints) play from any tab.</p></div>
             <div class="card section">
-            <div class="row-flex"><button data-act="save">Save now</button><button data-act="export">Export save</button><button data-act="import">Import save</button><button class="bad" data-act="hardReset">Hard reset</button></div>
+            <div class="row-flex"><button data-act="save">Save now</button><button data-act="export">Export save</button><button data-act="import">Import save</button><button class="bad" data-act="hardReset">Hard reset</button><button data-act="credits">Credits</button></div>
             <p class="dim">The game autosaves every 10 seconds. While it's closed you earn 1 Time Shard per second, up to ${U.fmtTime(S.shardCap(s))} worth.</p>
             <p class="dim">Played ${U.fmtTime(s.persist.totalPlaySeconds)} · ${s.stats.runs} runs · ${U.fmt(s.stats.kills)} kills · ${s.stats.glints} glints clicked</p></div>
             ${RR.main.dev ? `<div class="card section"><h3>Dev tools</h3><div class="row-flex">
                 <button data-act="dev" data-k="shards">+10k Time Shards</button><button data-act="dev" data-k="gold">+10k gold</button><button data-act="dev" data-k="mats">+500 all materials</button>
                 <button data-act="dev" data-k="glint">Spawn glint</button><button data-act="dev" data-k="levels">+10 levels all</button><button data-act="dev" data-k="unlock">Unlock all realms</button><button data-act="dev" data-k="rift">+20 Rift Shards</button></div></div>` : `<p class="dim"></p>`}`;
+    }
+
+    // Same layout as Rifthold's credits panel (Rifthold js/ui/changelog.js renderCreditsHTML).
+    function renderCredits() {
+        const line = (href, work, author, mb = 4) => `<div style="color:#aaa; margin-bottom:${mb}px;"><a style="color:#aaa;" href="${href}" target="_blank" rel="noopener noreferrer">${work}</a> by ${author}</div>`;
+        const head = t => `<div style="color:#ccc; margin-bottom:8px;"><b>${t}</b></div>`;
+        return `<div style="text-align:center; padding:20px 0;">
+            <div style="color:var(--gold); font-size:16px; font-weight:bold; margin-bottom:16px;">Riftrunners</div>
+            <div style="color:#aaa; margin-bottom:20px;">An idle expedition spin-off of Rifthold</div>
+            ${head('Design &amp; Development')}
+            <div style="color:#aaa; margin-bottom:20px;">Juniper Kingsbury</div>
+            ${head('Additional Sprites')}
+            ${line('https://merchant-shade.itch.io/16x16-mini-world-sprites', 'Mini World', 'Shade')}
+            ${line('https://merchant-shade.itch.io/16x16-puny-world', 'Puny World', 'Shade')}
+            ${line('https://merchant-shade.itch.io/16x16-puny-dungeon', 'Puny Dungeon', 'Shade')}
+            ${line('https://glionox.itch.io/items16', '16x16 Items', 'Glionox')}
+            ${line('https://bdragon1727.itch.io/free-effect-and-bullet-16x16', 'Free Effect and Bullet 16x16', 'BDragon1727')}
+            ${line('https://bdragon1727.itch.io/free-smoke-fx-pixel-2', 'Free Smoke Fx Pixel 2', 'BDragon1727', 20)}
+            ${head('Music &amp; SFX')}
+            ${line('https://flowerheadmusic.itch.io/somewhat-good-lofi', 'Somewhat Good Lofi', 'Flowerhead')}
+            ${line('https://not-jam.itch.io/not-jam-music-pack', 'NOT JAM MUSIC PACK', 'NOT JAM')}
+            ${line('https://www.bfxr.net/', 'bfxr (custom SFX maker)', 'increpare')}
+            ${line('https://dagurasusk.itch.io/retrosounds', 'Retro Sounds', 'DASK', 24)}
+            <div style="color:#aaa; font-size:10px;"><i>Thank you for playing my game!</i> -Juniper</div>
+            <img class="px" style="float:none; margin-top:8px;" src="assets/portraits/juniper_heart.png" alt="A drawing of game dev Juniper">
+            <div style="margin-top:16px; border-top:1px solid var(--line); padding-top:12px;"><button data-act="closeModal">Close</button></div>
+        </div>`;
     }
 
     // ── Modal / tooltip ──────────────────────────────────────────────────────
@@ -1206,6 +1233,7 @@ ${U.fmt(h.g)} gold per hour`)}><rect x="${(X(h.t) - bw / 2).toFixed(1)}" y="${T}
             case 'collapseYes': { const ns = M.collapse(s); RR.main.replaceState(ns); closeModal(); tab = 'collapse'; laneSig = ''; toast('The rift collapses… and reforms.', 'gold'); break; }
             case 'cup': err(M.buyCollapseUpgrade(s, d.k)); break;
             case 'closeModal': closeModal(); break;
+            case 'credits': modal(renderCredits()); return;
             case 'save': S.save(s); toast('Saved.'); break;
             case 'export': modal(`<h2>Export save</h2><textarea readonly>${S.exportSave(s)}</textarea><div style="text-align:right;margin-top:8px"><button data-act="closeModal">Close</button></div>`); return;
             case 'import': modal(`<h2>Import save</h2><textarea id="import-box" placeholder="Paste a save string"></textarea><div class="row-flex" style="margin-top:8px"><button class="primary" data-act="importGo">Import</button><button data-act="closeModal">Cancel</button></div>`); return;
