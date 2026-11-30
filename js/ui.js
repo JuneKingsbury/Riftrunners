@@ -177,6 +177,10 @@ RR.ui = (function () {
         return t;
     }
     function rarityColor(key) { return K.RARITY[C.items[key]?.rarity || 'common'].color; }
+    function collapseTip(s) {
+        const b = M.collapseBreakdown(s), best = s.persist.bestCollapseValue || 0;
+        return `Collapse value breakdown\nRealm depth: ${b.depth.toFixed(1)}  (highest tier × realm difficulty ÷ 3)\nBosses slain: ${b.bosses}  (${b.bossCount} × 4)\nLifetime gold: ${b.gold.toFixed(1)}  (${U.fmt(b.lifetimeGold)} gold, log scale)\nTotal: ${M.collapseValue(s)} (best ${best})\nYou gain shards only for value above your best.`;
+    }
     function relicTip(k) { const r = C.relics[k]; return `${r.name} (${r.rarity || 'common'} relic)\n${K.relicDesc(k)}`; }
 
     // ── Tabs ─────────────────────────────────────────────────────────────────
@@ -494,9 +498,8 @@ RR.ui = (function () {
             const out = M.runOf(s, c);
             const pend = out && out !== p && here ? ' <span class="warn">(still on a run with ' + out.name + ')</span>' : out === p && !here ? '' : '';
             const busy = false;
-            return `<tr><td>${charPortrait(c, 24)}</td><td>${c.name}</td><td>${K.className(c.job)}</td><td>L${S.level(c)}</td><td>${bar('st', c.stamina / S.STAMINA_MAX)}</td>
-                <td class="dim">${inP ? inP.name : 'Bench'}${out ? ` · <span class="warn">on a run with ${out.name}</span>` : ''}</td>
-                <td>${here ? `<button class="small bad" data-act="unassign" data-c="${c.id}" data-p="${pid}">Remove</button>` : (inP ? `<button class="small" data-act="assign" data-c="${c.id}" data-p="${pid}"${tip(`Move ${c.name} out of ${inP.name} and into ${p.name}.${out ? '\n' + c.name + ' finishes the current run with ' + out.name + ' first.' : ''}`)}>Switch</button>` : `<button class="small good" data-act="assign" data-c="${c.id}" data-p="${pid}">Add</button>`)}</td></tr>`;
+            return `<tr><td>${here ? `<button class="small bad" data-act="unassign" data-c="${c.id}" data-p="${pid}">Remove</button>` : (inP ? `<button class="small" data-act="assign" data-c="${c.id}" data-p="${pid}"${tip(`Move ${c.name} out of ${inP.name} and into ${p.name}.${out ? '\n' + c.name + ' finishes the current run with ' + out.name + ' first.' : ''}`)}>Switch</button>` : `<button class="small good" data-act="assign" data-c="${c.id}" data-p="${pid}">Add</button>`)}</td><td>${charPortrait(c, 24)}</td><td>${c.name}</td><td>${K.className(c.job)}</td><td>L${S.level(c)}</td><td>${bar('st', c.stamina / S.STAMINA_MAX)}</td>
+                <td class="dim">${inP ? inP.name : 'Bench'}${out ? ` · <span class="warn">on a run with ${out.name}</span>` : ''}</td></tr>`;
         }).join('');
         modal(`<h2>${p.name}: party (${p.members.length}/${S.partyCap(s)})</h2>
             <p class="dim">Change members any time. ${p.status === 'run' ? '<span class="warn">This company is mid-run: changes apply from its next run.</span>' : 'Changes apply from the next run.'} Someone still out with another company joins once that run returns.</p>
@@ -605,7 +608,7 @@ RR.ui = (function () {
     function relicModal(pid) {
         const s = st(), p = s.parties.find(q => q.id === pid);
         const slots = S.relicSlots(s);
-        let html = `<h2>${p.name}: relics <span class="dim">${p.relics.length}/${slots}</span></h2><p class="dim">Relics are party-wide modifiers from Riftbreakers. They drop from bosses, elites and (rarely) chests. Each relic can be carried by one company at a time.</p><div class="grid">`;
+        let html = `<h2>${p.name}: relics <span class="dim">${p.relics.length}/${slots}</span></h2><p class="dim">Relics are party-wide modifiers from Riftbreakers. They drop from bosses, elites and (rarely) chests. Each relic can be carried by one company at a time.</p>${p.status === 'run' ? `<p class="bad">${p.name} is on an expedition. Relics can be changed between runs.</p>` : ''}<div class="grid">`;
         for (const k of s.relics) {
             const r = C.relics[k], on = p.relics.includes(k), other = s.parties.find(q => q !== p && q.relics.includes(k));
             html += `<div class="card" style="${on ? 'border-color:var(--accent)' : ''}"><div class="head"><span class="nm" style="color:${{ common: '#d8d0c0', uncommon: '#6fd36a', rare: '#6aa8ff' }[r.rarity || 'common']}">${r.name}</span><span class="lv pill">${r.rarity || 'common'}</span></div><div class="desc">${K.relicDesc(k)}</div>
@@ -618,7 +621,7 @@ RR.ui = (function () {
             D.PRESSURE.forEach((pr, i) => { if (i > s.pressureUnlocked) return; html += `<button class="small ${p.pressure === i ? 'on' : ''}" data-act="pressure" data-p="${pid}" data-k="${i}"${tip(`${pr.name}\n${pr.desc}${i ? `\nRewards +${Math.round(pr.bonus * 100)}% loot & mastery, +${Math.round(pr.bonus * 50)}% XP.` : ''}`)}>${i ? pr.name.split(':')[0] : 'None'}</button>`; });
             html += `</div>`;
         }
-        modal(html + `<div style="margin-top:10px;text-align:right"><button data-act="closeModal">Done</button></div>`, () => relicModal(pid));
+        modal(html + `<div style="margin-top:10px;text-align:right"><button data-act="closeModal">Done</button></div>`, () => relicModal(pid), true);
     }
 
     // ── Camp ─────────────────────────────────────────────────────────────────
@@ -868,8 +871,19 @@ RR.ui = (function () {
 
     // ── Modal / tooltip ──────────────────────────────────────────────────────
     let modalRefresh = null;
-    function modal(html, refresh = null) { $('#modal').innerHTML = `<div class="box">${html}</div>`; $('#modal').classList.remove('hidden'); modalRefresh = refresh; paintPortraits($('#modal')); }
-    function closeModal() { $('#modal').classList.add('hidden'); modalRefresh = null; }
+    // live: re-render on game ticks (only for modals without inputs), skipping unchanged HTML.
+    let modalLive = false, lastModal = 0;
+    function modal(html, refresh = null, live = false) {
+        const el = $('#modal'), full = `<div class="box">${html}</div>`;
+        const reopen = live && modalLive && !el.classList.contains('hidden');
+        if (reopen) {
+            const sc = el.querySelector('.box')?.scrollTop || 0;
+            if (!setHTML(el, full)) return;
+            const box = el.querySelector('.box'); if (box) box.scrollTop = sc;
+        } else { el.innerHTML = full; el._html = full; }
+        el.classList.remove('hidden'); modalRefresh = refresh; modalLive = live; paintPortraits(el);
+    }
+    function closeModal() { $('#modal').classList.add('hidden'); modalRefresh = null; modalLive = false; }
 
     let mouse = null;
     function updateTooltip() {
@@ -905,7 +919,12 @@ RR.ui = (function () {
     }
 
     // ── Events ───────────────────────────────────────────────────────────────
+    // Clicking the dark backdrop closes any dismissable modal (one with a closeModal button).
+    // Only when the press also started on the backdrop, so drag-selecting text inside the box doesn't close it.
+    let downOnBackdrop = false;
     function onClick(e) {
+        const m = $('#modal');
+        if (e.target === m && downOnBackdrop && !m.classList.contains('hidden') && m.querySelector('[data-act="closeModal"]')) { RR.sound?.play('panel'); closeModal(); refresh(true); return; }
         const b = e.target.closest('[data-act]');
         if (!b || b.disabled) return;
         const s = st(), d = b.dataset;
@@ -998,6 +1017,7 @@ RR.ui = (function () {
         const now = performance.now();
         renderTabs();
         renderSidebar();
+        if (modalLive && modalRefresh && now - lastModal > 400) { lastModal = now; modalRefresh(); }
         updateTooltip();
         if (tab === 'expeditions') { if (laneSig !== partySig(st())) buildLanes(); updateLanes(); return; }
         laneSig = '';
@@ -1027,7 +1047,7 @@ RR.ui = (function () {
     function init() {
         let lastErr = 0;
         window.addEventListener('error', e => { if (Date.now() - lastErr < 3000) return; lastErr = Date.now(); toast('Error: ' + e.message + ' (' + String(e.filename || '').split('/').pop().split('?')[0] + ':' + e.lineno + ')', 'bad'); });
-        document.addEventListener('pointerdown', () => { pointerHeld = true; }, true);
+        document.addEventListener('pointerdown', e => { pointerHeld = true; downOnBackdrop = e.target === $('#modal'); }, true);
         const release = () => { pointerHeld = false; };
         document.addEventListener('pointerup', release, true);
         document.addEventListener('pointercancel', release, true);

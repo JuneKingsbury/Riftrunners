@@ -996,13 +996,15 @@ RR.sim = (function () {
     };
 
     // ── Rift Collapse ────────────────────────────────────────────────────────
-    function collapseValue(s) {
+    // Parts of the collapse value (unrounded), shared by collapseValue and the UI tooltip.
+    function collapseBreakdown(s) {
         let depth = 0;
         for (const k in s.realmStats) depth += (s.realmStats[k].maxTier || 0) * D.REALMS[k].difficulty;
         const bosses = Object.keys(s.persist.bestiary).filter(k => k.startsWith('boss_')).length;
         const gold = Math.log10(Math.max(1, s.stats.lifetime.gold || 0));
-        return Math.floor(depth / 3 + bosses * 4 + gold * 1.5);
+        return { depth: depth / 3, bosses: bosses * 4, bossCount: bosses, gold: gold * 1.5, lifetimeGold: s.stats.lifetime.gold || 0 };
     }
+    function collapseValue(s) { const b = collapseBreakdown(s); return Math.floor(b.depth + b.bosses + b.gold); }
     // Cookie Clicker style: you only gain shards for beating your best-ever collapse value.
     function collapseGain(s) { return Math.max(0, collapseValue(s) - (s.persist.bestCollapseValue || 0)); }
 
@@ -1046,7 +1048,7 @@ RR.sim = (function () {
 
     return {
         NODE_GAP, ROUND, OPP_TIMER, step, act, setFx, canStart, runCost, realmStats, mastery, masteryNeed, charById, partyOf, isAway, invMap,
-        jobUnlocked, canAfford, runOf, incomeRate, collapse, collapseGain, collapseValue, buyCollapseUpgrade, addRes, pickBrew, oppDef, relicInfo,
+        jobUnlocked, canAfford, runOf, incomeRate, collapse, collapseGain, collapseValue, collapseBreakdown, buyCollapseUpgrade, addRes, pickBrew, oppDef, relicInfo,
         recipeBlocker, craftCost, enchantCostFor, salvageValue, bestSmith, discount, lootMultFor,
     };
 })();
