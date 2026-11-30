@@ -106,7 +106,7 @@ RR.cls = (function () {
 
     // ── Levels, skill points, promotion ──────────────────────────────────────
     function level(c) { return U.levelFromXp(c.xp); }
-    function spEarned(c) { return Math.floor(level(c) / 2) + 1; }
+    function spEarned(c) { return Math.floor(level(c) / 2) + 1 + (c.tomeSp || 0); }
     function spSpent(c) {
         let n = 0;
         for (const k of c.learned) n += learnable(c)[k]?.sp ?? 1;
@@ -195,6 +195,8 @@ RR.cls = (function () {
     function itemStats(inst) {
         const d = itemDef(inst.key); const m = enchantMult(inst.ench); const o = {};
         for (const k of ITEM_STATS) if (d[k]) o[k] = k === 'move' ? d[k] : d[k] > 0 ? Math.round(d[k] * m * 10) / 10 : d[k];
+        // rolled affixes scale with enchanting too
+        for (const a of inst.affixes || []) o[a.stat] = Math.round(((o[a.stat] || 0) + a.v * m) * 10) / 10;
         return o;
     }
     function canEquip(c, key) {
@@ -221,6 +223,8 @@ RR.cls = (function () {
             const st = itemStats(inst);
             for (const k in st) s[k] = (s[k] || 0) + st[k];
         }
+        const tr = c.trait && RR.data.TRAITS[c.trait];
+        if (tr) { for (const k in tr.stat || {}) s[k] *= 1 + tr.stat[k]; for (const k in tr.flat || {}) s[k] = (s[k] || 0) + tr.flat[k]; }
         const rb = RACE_BONUS[c.race] || {};
         if (rb.maxHpMult) s.maxHp *= rb.maxHpMult;
         if (rb.maxMpMult) s.maxMp *= rb.maxMpMult;
@@ -255,7 +259,8 @@ RR.cls = (function () {
         const st = itemStats(inst);
         const cl = cls(c.job), magic = cl.stats.mat > cl.stats.atk;
         let v = (st.maxHp || 0) * 0.25 + (st.maxMp || 0) * (magic ? 0.3 : 0.05) + (st.atk || 0) * (magic ? 0.3 : 2) + (st.mat || 0) * (magic ? 2 : 0.3)
-            + (st.def || 0) * 1.4 + (st.mdf || 0) * 1.2 + (st.spd || 0) * 4 + (st.eva || 0) * 0.8 + (st.crit || 0) * 0.8 + (st.mpRegen || 0) * (magic ? 3 : 0.5);
+            + (st.def || 0) * 1.4 + (st.mdf || 0) * 1.2 + (st.spd || 0) * 4 + (st.eva || 0) * 0.8 + (st.crit || 0) * 0.8 + (st.mpRegen || 0) * (magic ? 3 : 0.5)
+            + (st.lootPct || 0) * 1.5 + (st.xpPct || 0) * 0.8;
         const d = itemDef(inst.key);
         v += ((d.grants || []).length + (d.grantsPassive || []).length) * 4;
         return v;

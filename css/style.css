@@ -261,3 +261,20 @@ button, select, input { touch-action: manipulation; }
 #splash-studio { font-family: 'Pixelify Sans', monospace; color: #ffffff; font-size: 35px; margin-top: 16px; opacity: 0; transition: opacity 1.5s ease; text-align: center; position: relative; z-index: 2; }
 @media (max-width: 500px) { #splash-studio { font-size: 26px; } }
 @media (prefers-reduced-motion: reduce) { #splash-bg { animation: none; } }
+.t tr.cur td { background: rgba(170, 136, 255, 0.12); }
+.opp-card.puzzle { border-color: #6aa8ff; }
+.opp-card.npc { border-color: #6fd36a; }
+.opp-card.trap { border-color: #e0703a; }
+#buffs .buff.weather { background: #1c2436; border-color: #4a5f8a; color: #b8cdf5; }
+svg.chart { width: 100%; max-width: 760px; height: auto; display: block; font-family: 'Pixelify Sans', monospace; font-size: 11px; }
+svg.chart text { fill: var(--dim, #8a8478); }
+svg.chart text.lbl { fill: var(--text, #e8e0d0); font-size: 12px; }
+svg.chart .grid { stroke: rgba(255,255,255,0.08); stroke-width: 1; }
+svg.chart .ln { fill: none; stroke: #e8c050; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+svg.chart .area { fill: rgba(232,192,80,0.12); }
+svg.chart .bin .xh { stroke: rgba(255,255,255,0.35); stroke-width: 1; opacity: 0; }
+svg.chart .bin .pt { fill: #e8c050; stroke: var(--panel, #1e1b17); stroke-width: 2; opacity: 0; }
+svg.chart .bin:hover .xh, svg.chart .bin:hover .pt { opacity: 1; }
+.card.ach { opacity: 0.55; }
+.card.ach.on { opacity: 1; border-color: var(--gold); }
+.toggle-h { cursor: pointer; user-select: none; } .toggle-h:hover { color: var(--accent); }

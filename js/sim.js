@@ -32,10 +32,12 @@ RR.sim = (function () {
     function isAway(s, c) { return !!runOf(s, c); }
     function invMap(s) { return s.items; }
     function runCost(realm, tier) { return Math.round(10 + realm.difficulty * 1.5 + tier * 1.5); }
-    function addRes(s, key, amt) { if (!amt) return; s.resources[key] = (s.resources[key] || 0) + amt; if (amt > 0) s.stats.lifetime[key] = (s.stats.lifetime[key] || 0) + amt; }
+    function addRes(s, key, amt) { if (!amt) return; s.resources[key] = (s.resources[key] || 0) + amt; if (amt > 0) { s.stats.lifetime[key] = (s.stats.lifetime[key] || 0) + amt; if (key === 'gold') life(s).gold += amt; } }
+    function life(s) { return s.persist.life || (s.persist.life = { runs: 0, bosses: 0, kills: 0, gold: 0, opps: 0 }); }
     function canAfford(s, cost) { for (const k in cost) if ((s.resources[k] || 0) < cost[k]) return false; return true; }
     function pay(s, cost) { for (const k in cost) s.resources[k] -= cost[k]; }
     function pressureOf(p) { return D.PRESSURE[p.pressure || 0]; }
+    function trait(c) { return (c && c.trait && D.TRAITS[c.trait]) || {}; }
 
     // ── Relics (per company) ─────────────────────────────────────────────────
     function relicInfo(s, p) {
@@ -66,12 +68,14 @@ RR.sim = (function () {
         const ms = mastery(s, run.realm).level;
         let find = 0;
         for (const u of run.party) { const c = charById(s, u.cid); if (c) find += 0.005 * (S.skillLevel(c, 'forage') - 1); }
+        find += run.gearLoot || 0;
         let resonance = 1;
         if (S.proj(s, 'p_resonance')) {
             const chains = new Set(s.parties.filter(q => q.status === 'run' && q.run).map(q => D.REALMS[q.run.realm].chain));
             resonance = 1 + 0.15 * chains.size;
         }
-        return tm.lootMult * m.loot * (1 + 0.01 * (ms - 1)) * (1 + find) * (run.elixir ? 1.5 : 1) * resonance * (1 + run.pressure.bonus);
+        const wl = S.weather(s, D.REALMS[run.realm].chain).loot || 1;
+        return wl * tm.lootMult * m.loot * (1 + 0.01 * (ms - 1)) * (1 + find) * (run.elixir ? 1.5 : 1) * resonance * (1 + run.pressure.bonus);
     }
 
     // ── Items & relic drops ──────────────────────────────────────────────────
@@ -87,7 +91,7 @@ RR.sim = (function () {
             rar = U.weighted(Object.entries(adj).map(([k, v]) => ({ k, weight: v }))).k;
         }
         const key = U.pick(ITEMS_BY_RARITY[rar] || ITEMS_BY_RARITY.common);
-        const uid = S.makeItem(s, key);
+        const uid = S.makeItem(s, key, 0, act);
         const it = C.items[key];
         plog(p, `${rar === 'common' ? '' : '★ '}Found ${it.name} (${rar}).`, rar === 'common' ? 'info' : 'rare');
         if (rar === 'rare' || rar === 'legendary') { S.addLog(s, `★ ${p.name} found ${it.name} (${rar})!`, 'rare'); cue('rare_find'); }
@@ -107,6 +111,30 @@ RR.sim = (function () {
         S.addLog(s, `✦ ${p.name} found the relic ${C.relics[key].name} (${rar}).`, 'rare'); cue('promote');
         fx(p, { type: 'unique', item: C.relics[key].name, rarity: 'relic' });
         return key;
+    }
+
+    // ── Beasts ───────────────────────────────────────────────────────────────
+    function beastsUnlocked(s) { return (s.persist.collapses || 0) >= 1; }
+    function beastOf(s, p, kind) { const k = p.beasts?.[kind]; return k && s.persist.beasts?.[k] ? { key: k, def: D.BEASTS[k], level: s.persist.beasts[k].level } : null; }
+    function packBonus(s, p) {
+        const b = beastsUnlocked(s) && beastOf(s, p, 'pack');
+        if (!b) return { carry: 0, loot: 0, walk: 0 };
+        return { carry: b.def.carry + (b.level >= 5 ? 1 : 0) + (b.level >= 10 ? 1 : 0), loot: b.def.loot + 0.01 * (b.level - 1), walk: b.def.walk || 0 };
+    }
+    function warBeastUnit(s, p, members) {
+        const b = beastsUnlocked(s) && beastOf(s, p, 'war'); if (!b) return null;
+        const job = C.enemyJobs[b.def.job]; if (!job) return null;
+        const avgL = members.reduce((a, c) => a + K.level(c), 0) / Math.max(1, members.length);
+        const grow = b.def.mult * (1 + 0.12 * (b.level - 1)) * (1 + 0.07 * (avgL - 1));
+        const st = Object.assign({ maxMp: 0, crit: 0, mpRegen: 3 }, job.stats);
+        for (const k of ['maxHp', 'atk', 'def', 'mdf']) st[k] = st[k] * grow;
+        st.maxHp = Math.round(st.maxHp);
+        return {
+            uid: 800000 + p.id * 100 + Math.floor(Math.random() * 99), side: 'p', owner: null, isSummon: true, isBeast: true, name: b.def.name, job: b.def.job,
+            life: null, lifeMax: null, sprite: b.def.sprite, base: st, hp: st.maxHp, mp: 0, gauge: 0.2, st: {}, buffs: [],
+            acts: job.abilities.filter(k => k !== 'attack' && C.abilities[k]), reaction: null, passives: [], P: CB.aggregate([]), cds: {}, flags: {},
+            row: 'front', ranged: false, scale: 1 + 0.06 * (avgL - 1), lure: 0.5, dmgDealt: 0, healDone: 0, dmgMult: S.mods(s).dmg,
+        };
     }
 
     // ── Run setup ────────────────────────────────────────────────────────────
@@ -139,7 +167,8 @@ RR.sim = (function () {
             const extra = Object.assign({}, c.bonus || {}); for (const k in rel.statMods) extra[k] = (extra[k] || 0) + rel.statMods[k];
             const u = CB.partyUnit(s, c, extra, rel.passives);
             u.base.mat *= m.mat;
-            u.dmgMult = m.dmg;
+            u.dmgMult = m.dmg * (1 + (trait(c).dmg || 0));
+            if (S.buffActive(s, 'medics')) { u.base.maxHp = Math.round(u.base.maxHp * 1.15); u.hp = u.base.maxHp; }
             return u;
         });
     }
@@ -161,7 +190,7 @@ RR.sim = (function () {
         if (!s.unlockedRealms[p.realm]) return { ok: false, reason: 'locked' };
         const realm = D.REALMS[p.realm];
         const cost = runCost(realm, p.tier);
-        const tired = p.members.map(id => charById(s, id)).filter(c => c && c.stamina < cost);
+        const tired = p.members.map(id => charById(s, id)).filter(c => c && c.stamina < cost * (trait(c).staminaCost || 1));
         if (tired.length) return { ok: false, reason: 'tired', tired, cost };
         // A member who switched companies mid-run is still out with the old one.
         const busy = p.members.map(id => charById(s, id)).filter(c => c && runOf(s, c) && runOf(s, c) !== p);
@@ -182,7 +211,7 @@ RR.sim = (function () {
     function startRun(s, p, cost) {
         const realm = D.REALMS[p.realm];
         const members = p.members.map(id => charById(s, id)).filter(Boolean);
-        for (const c of members) c.stamina = Math.max(0, c.stamina - cost);
+        for (const c of members) c.stamina = Math.max(0, c.stamina - cost * (trait(c).staminaCost || 1));
         const party = makeParty(s, p);
         const run = {
             realm: p.realm, tier: p.tier, pressure: pressureOf(p), pressureLevel: p.pressure || 0,
@@ -190,7 +219,19 @@ RR.sim = (function () {
             party, battle: null, lastBattle: null, potions: {}, elixir: false,
             nextChestMult: 1, enemyHp: 1, xpBonus: 0, startTime: s.time, travel: travelBonus(s, p, members),
         };
+        // gear affixes: % loot (whole company) and % XP (per adventurer), fixed for the run
+        run.gearLoot = 0; run.gearXp = {};
+        run.traitGold = 1;
+        for (const c of members) {
+            const st = K.stats(c, s.items), t = trait(c);
+            run.gearLoot += (st.lootPct || 0) / 100 + (t.loot || 0);
+            run.gearXp[c.id] = (st.xpPct || 0) / 100 + (t.xp || 0);
+            run.traitGold += t.gold || 0;
+        }
         if ((s.resources.loot_elixir || 0) > 0 && S.proj(s, 'p_tonic_recipes')) { s.resources.loot_elixir--; run.elixir = true; run.potions.loot_elixir = 1; }
+        const pb = packBonus(s, p);
+        run.gearLoot += pb.loot; run.travel += pb.walk; run.packCarry = pb.carry;
+        const wb = warBeastUnit(s, p, members); if (wb) run.summons = [wb];
         p.run = run; p.status = 'run';
         realmStats(s, p.realm).attempts++;
         fx(p, { type: 'runStart' });
@@ -216,6 +257,7 @@ RR.sim = (function () {
         actMods.maxHp = (actMods.maxHp || 0) + 6 * ord; actMods.atk = (actMods.atk || 0) + ord; actMods.mat = (actMods.mat || 0) + ord;
         const pHp = (pl >= 4 ? 1.15 : 1) * (pl >= 5 ? 1.15 : 1), pAtk = (pl >= 4 ? 1.08 : 1) * (pl >= 5 ? 1.08 : 1), pDef = pl >= 4 ? 1.08 : 1;
         const hard = extra.leader && pl >= 1 ? { hp: 1.3, atk: 1.15 } : { hp: 1, atk: 1 };
+        const w = S.weather(s, realm.chain); hard.hp *= w.enemyHp || 1; hard.atk *= w.enemyAtk || 1;
         return {
             actMods,
             mult: { maxHp: realm.power * tm.hpMult * run.enemyHp * pHp * hard.hp, atk: realm.power * tm.dmgMult * pAtk * hard.atk, mat: realm.power * tm.dmgMult * pAtk * hard.atk, def: tm.defMult * pDef, mdf: tm.defMult * pDef },
@@ -272,7 +314,8 @@ RR.sim = (function () {
 
     function makeBoss(s, run) {
         const realm = D.REALMS[run.realm], tm = D.tierMods(run.tier), pl = run.pressureLevel;
-        const hard = pl >= 1 ? 1.3 : 1, hardAtk = pl >= 1 ? 1.15 : 1;
+        const w = S.weather(s, realm.chain);
+        const hard = (pl >= 1 ? 1.3 : 1) * (w.enemyHp || 1), hardAtk = (pl >= 1 ? 1.15 : 1) * (w.enemyAtk || 1);
         const phases = realm.boss.phases.map(ph => ({
             maxHp: Math.round(ph.hp * 1.6 * tm.hpMult * run.enemyHp * hard), atk: (ph.damage / 2 + 5) * tm.dmgMult * hardAtk, mat: (ph.damage / 2 + 4) * tm.dmgMult * hardAtk,
             dr: ph.dr || 0, sprite: ph.sprite, abilities: ph.abilities || [],
@@ -356,6 +399,7 @@ RR.sim = (function () {
         run.combatX = node.x;
         run.phase = 'combat';
         fx(p, { type: 'combatStart' });
+        if (node.type === 'boss') { const R = D.REALMS[run.realm]; fx(p, { type: 'bossIntro', name: R.boss.name, sub: `${R.name} · Tier ${run.tier} · ${R.boss.phases.length} phases`, sprite: R.boss.phases[0].sprite, color: D.CHAINS[R.chain].color }); }
         // Battle Tonic: Haste + Protect against bosses and elites
         if ((node.type === 'boss' || node.type === 'elite') && S.proj(s, 'p_tonic_recipes')) {
             for (const u of live) if (usePotion(s, p, 'battle_tonic')) { CB.addStatus(B, u, u, 'haste', 3); CB.addStatus(B, u, u, 'protect', 3); fx(p, { type: 'potion', who: u.uid, potion: 'battle_tonic' }); }
@@ -365,7 +409,7 @@ RR.sim = (function () {
     function usePotion(s, p, key) {
         const run = p.run;
         if ((s.resources[key] || 0) <= 0) return false;
-        const carry = Math.max(0, S.mods(s).carry - (run.pressureLevel >= 2 ? 1 : 0));
+        const carry = Math.max(0, S.mods(s).carry + (run.packCarry || 0) - (run.pressureLevel >= 2 ? 1 : 0));
         if ((run.potions[key] || 0) >= carry) return false;
         s.resources[key]--; run.potions[key] = (run.potions[key] || 0) + 1;
         return true;
@@ -409,12 +453,12 @@ RR.sim = (function () {
 
     function onEnemyDeath(s, p, en) {
         const run = p.run;
-        s.stats.kills++;
+        s.stats.kills++; life(s).kills++;
         const bk = en.boss ? 'boss_' + run.realm : (en.baseName || en.key || en.name);
         s.persist.bestiary[bk] = (s.persist.bestiary[bk] || 0) + 1;
         const lm = lootMultFor(s, p, run);
         const rel = relicInfo(s, p);
-        const gm = (run.pressureLevel >= 3 ? 0.7 : 1) * rel.goldMult;
+        const gm = (run.pressureLevel >= 3 ? 0.7 : 1) * rel.goldMult * (run.traitGold || 1);
         const g = Math.max(1, Math.round(en.base.maxHp * 0.1 * (en.elite ? 2 : 1) * lm * S.mods(s).gold * gm));
         run.gold += g;
         if (U.chance(0.3 * (en.elite ? 2 : 1))) {
@@ -429,7 +473,7 @@ RR.sim = (function () {
     function grantXp(s, run, cid, amt) {
         const c = charById(s, cid); if (!c) return;
         const before = K.level(c);
-        c.xp += amt * S.mods(s).xp * (c.race === 'human' ? 1.05 : 1) * (1 + run.xpBonus) * (1 + run.pressure.bonus * 0.5);
+        c.xp += amt * S.mods(s).xp * (c.race === 'human' ? 1.05 : 1) * (1 + run.xpBonus) * (1 + run.pressure.bonus * 0.5) * (1 + (run.gearXp?.[cid] || 0));
         if (K.level(c) > before) onLevelUp(s, c, before);
     }
     function onLevelUp(s, c, before) {
@@ -449,7 +493,7 @@ RR.sim = (function () {
         const lm = lootMultFor(s, p, run);
         for (const k in realm.boss.bonus) { if (!D.RESOURCES[k]) continue; run.loot[k] = (run.loot[k] || 0) + Math.round(realm.boss.bonus[k] * lm); }
         fx(p, { type: 'chest', big: true, loot: Object.assign({}, realm.boss.bonus) });
-        s.stats.bossKills++;
+        s.stats.bossKills++; life(s).bosses++;
         const rel = relicInfo(s, p);
         if (Math.random() < D.DROPS.bossItem * (rel.extraItem ? 1.3 : 1)) rollItem(s, p, realm.act, null, 'boss');
         if (Math.random() < D.DROPS.bossRelic) rollRelic(s, p, 'boss');
@@ -460,7 +504,7 @@ RR.sim = (function () {
     // ── Non-combat nodes ─────────────────────────────────────────────────────
     function rollChest(s, p, mult = 1) {
         const run = p.run, realm = D.REALMS[run.realm];
-        const lm = lootMultFor(s, p, run) * mult * run.nextChestMult;
+        const lm = lootMultFor(s, p, run) * mult * run.nextChestMult * (S.weather(s).chest || 1);
         run.nextChestMult = 1;
         let rolls = U.chance(0.4) ? 2 : 1;
         if (run.pressureLevel >= 3) rolls = Math.max(1, rolls - 1);
@@ -471,7 +515,7 @@ RR.sim = (function () {
             got[d.resource] = (got[d.resource] || 0) + amt;
         }
         for (const r of realm.rare || []) if (U.chance(r.chance)) { got[r.resource] = (got[r.resource] || 0) + Math.round(U.roll(r.amount) * lm); plog(p, `Rare find: ${U.titleCase(r.resource)}!`, 'rare'); }
-        const g = Math.round(U.rand(4, 10) * realm.difficulty * lm * S.mods(s).gold * (run.pressureLevel >= 3 ? 0.7 : 1) * relicInfo(s, p).goldMult);
+        const g = Math.round(U.rand(4, 10) * realm.difficulty * lm * S.mods(s).gold * (run.pressureLevel >= 3 ? 0.7 : 1) * relicInfo(s, p).goldMult * (run.traitGold || 1));
         run.gold += g;
         for (const k in got) run.loot[k] = (run.loot[k] || 0) + got[k];
         fx(p, { type: 'chest', loot: got, gold: g });
@@ -498,7 +542,7 @@ RR.sim = (function () {
     function startOpportunity(s, p) {
         const run = p.run;
         const evs = Object.keys(D.REALM_EVENTS).filter(k => D.REALM_EVENTS[k].realms.has(run.realm));
-        const key = evs.length && Math.random() < 0.65 ? 'rb:' + U.pick(evs) : U.pick(Object.keys(D.OPPORTUNITIES));
+        const key = evs.length && Math.random() < 0.5 ? 'rb:' + U.pick(evs) : U.pick(Object.keys(D.OPPORTUNITIES));
         const id = 'o' + Math.floor(s.time * 1000) + p.id;
         s.opportunities.push({ id, party: p.id, key, remaining: OPP_TIMER, total: OPP_TIMER, member: U.pick(run.party.filter(u => u.hp > 0))?.cid });
         run.phase = 'opportunity'; run.oppId = id; cue('event');
@@ -516,7 +560,7 @@ RR.sim = (function () {
         const def = oppDef(o.key);
         if (choiceIdx === undefined || choiceIdx === null) choiceIdx = (S.proj(s, 'p_scrying_pool') || S.up(s, 'c_instinct')) ? def.best : def.safe;
         const ch = def.choices[choiceIdx];
-        if (!auto) s.stats.opportunities++;
+        if (!auto) { s.stats.opportunities++; life(s).opps++; }
         const who = charById(s, o.member);
         plog(p, `${def.title}: ${ch.label}${auto ? ' (auto)' : ''}.`, auto ? 'info' : 'success');
         const found = applyOppEffect(s, p, ch.effect, who) || {};
@@ -530,6 +574,12 @@ RR.sim = (function () {
         const run = p.run; if (!run) return;
         const realm = D.REALMS[run.realm];
         if (eff.gamble) return applyOppEffect(s, p, U.chance(eff.gamble.p) ? eff.gamble.win : eff.gamble.lose, who);
+        if (eff.check) {
+            const ok = U.chance(checkChance(s, run, eff.check.tag));
+            plog(p, ok ? 'Success!' : 'It goes wrong…', ok ? 'success' : 'warn');
+            return applyOppEffect(s, p, ok ? eff.check.win : eff.check.lose, who);
+        }
+        if (eff.res) for (const k in eff.res) addRes(s, k, eff.res[k]);
         if (eff.extraCombat) insertNode(run, { type: 'combat', countMult: eff.extraCombat });
         if (eff.eliteFight || eff.battle) insertNode(run, { type: realm.fights?.elite?.length ? 'elite' : 'combat' });
         if (eff.nextChestMult) run.nextChestMult = eff.nextChestMult;
@@ -548,6 +598,19 @@ RR.sim = (function () {
         if (eff.memberStatMods && who) { who.bonus = who.bonus || {}; for (const k in eff.memberStatMods) who.bonus[k] = (who.bonus[k] || 0) + eff.memberStatMods[k]; }
         if (eff.loseItem) { const st = S.stash(s); if (st.length) { const it = U.pick(st); delete s.items[it.uid]; plog(p, `Lost ${C.items[it.key].name}.`, 'warn'); } }
         return found;
+    }
+    // Party skill checks for puzzle/trap Opportunities.
+    function checkChance(s, run, tag) {
+        let n = 0;
+        for (const u of run.party) {
+            if (u.hp <= 0 || u.isSummon) continue;
+            const c = charById(s, u.cid); if (!c) continue;
+            const st = S.charStats(s, c);
+            if (tag === 'mind' && st.mat > st.atk) n++;
+            if (tag === 'nimble' && (st.eva >= 10 || K.ranged(c))) n++;
+            if (tag === 'stout' && c.row === 'front') n++;
+        }
+        return Math.min(0.9, 0.4 + 0.15 * n);
     }
     function insertNode(run, node) { run.nodes.splice(run.nodeIdx + 1, 0, node); layoutNodes(run.nodes); }
 
@@ -620,7 +683,7 @@ RR.sim = (function () {
             s.pressureUnlocked = run.pressureLevel + 1;
             S.addLog(s, `Rift Pressure ${D.PRESSURE[s.pressureUnlocked].name} is now available. Higher pressure, richer rewards.`, 'project');
         }
-        s.stats.runs++; p.stats.runs++; p.stats.wins++;
+        s.stats.runs++; p.stats.runs++; p.stats.wins++; life(s).runs++;
         p.history.push(1); if (p.history.length > 20) p.history.shift();
         p.streak++;
         plog(p, `Run complete: +${U.fmt(res.gold)} gold${Object.keys(res.got).length ? ', ' + Object.entries(res.got).map(([k, v]) => `${U.fmt(v)} ${U.titleCase(k)}`).join(', ') : ''}.`, 'success');
@@ -687,11 +750,12 @@ RR.sim = (function () {
             resting++;
             let job = c.work;
             if (!jobUnlocked(s, job)) job = 'rest';
-            const regen = STAMINA_REGEN * m.stamina * (job === 'rest' ? 2 : 1) * dt;
+            const ft = (s.campFloors || {})[job] || 0;
+            const regen = STAMINA_REGEN * m.stamina * (job === 'rest' ? 2 * (1 + 0.08 * ft) : 1) * (trait(c).regen || 1) * dt;
             c.stamina = Math.min(S.STAMINA_MAX, c.stamina + regen);
             if (job === 'rest') continue;
             const L = S.skillLevel(c, job);
-            const speed = (K.RACE_BONUS[c.race]?.jobMult || 1) * (1 + 0.03 * (L - 1));
+            const speed = (K.RACE_BONUS[c.race]?.jobMult || 1) * (1 + 0.03 * (L - 1)) * (trait(c).job || 1) * (1 + 0.05 * ft);
             let xpGain = 1.6 * dt * (K.RACE_BONUS[c.race]?.jobMult || 1);
             if (job === 'forage') {
                 const y = m.forage * speed * dt;
@@ -813,6 +877,36 @@ RR.sim = (function () {
     }
 
 
+    // ── Rift Weather ─────────────────────────────────────────────────────────
+    function rollWeather(s, not) {
+        const pool = Object.entries(D.WEATHER).filter(([k]) => k !== not).map(([k, w]) => ({ k, weight: w.weight }));
+        return U.weighted(pool).k;
+    }
+    function updateWeather(s) {
+        if (!s.weather) { s.weather = { key: 'clear', until: s.time + U.rand(300, 600), next: rollWeather(s, 'clear') }; return; }
+        if (s.time < s.weather.until) return;
+        const key = s.weather.next;
+        s.weather = { key, until: s.time + U.rand(600, 900), next: rollWeather(s, key) };
+        const w = D.WEATHER[key];
+        if (key !== 'clear') { S.addLog(s, `☁ Rift weather: ${w.name}. ${w.desc}`, 'glint'); cue('notify'); }
+    }
+
+    function updateAchievements(s) {
+        const A = s.persist.achievements || (s.persist.achievements = {}), L = life(s);
+        for (const k in D.ACHIEVEMENTS) {
+            if (A[k]) continue;
+            let ok = false; try { ok = D.ACHIEVEMENTS[k].test(s, L); } catch (e) { ok = false; }
+            if (ok) { A[k] = Date.now(); S.addLog(s, `🏆 Achievement: ${D.ACHIEVEMENTS[k].name}! (+1% loot forever)`, 'rare'); cue('promote'); s.newAchievement = (s.newAchievement || 0) + 1; }
+        }
+    }
+    // gold/hour history for the Stats chart: one sample per game minute, last 4 hours
+    function sampleIncome(s) {
+        const h = s.stats.goldHist || (s.stats.goldHist = []);
+        if (h.length && s.time - h[h.length - 1].t < 60) return;
+        h.push({ t: s.time, g: Math.round(incomeRate(s) * 3600) });
+        if (h.length > 240) h.shift();
+    }
+
     // ── Main step ────────────────────────────────────────────────────────────
     let slowAcc = 0;
     function step(s, dt, realDt = dt) {
@@ -824,7 +918,7 @@ RR.sim = (function () {
         for (const o of s.opportunities.slice()) { o.remaining -= realDt; if (o.remaining <= 0) resolveOpportunity(s, o.id, null, true); }
         updateGlints(s, dt, realDt);
         slowAcc += dt;
-        if (slowAcc >= 1) { slowAcc = 0; updateProjects(s); updateMerchant(s); checkRealmUnlocks(s); }
+        if (slowAcc >= 1) { slowAcc = 0; updateWeather(s); updateAchievements(s); sampleIncome(s); updateProjects(s); updateMerchant(s); checkRealmUnlocks(s); }
     }
 
     // ── Gear helpers ─────────────────────────────────────────────────────────
@@ -848,6 +942,11 @@ RR.sim = (function () {
         return out;
     }
 
+    function affixTierOf(it) { return Math.max(1, ...(it.affixes || []).map(a => a.tier || 1), D.RECIPES[it.key]?.tier || 1); }
+    function rerollCostFor(s, uid) { const it = s.items[uid]; return discounted(s, D.rerollCost(C.items[it.key], it.rerolls)); }
+    function buyPrice(s, key) { const R = D.RESOURCES[key]; if (!R || !R.sell || R.potion || key === 'tome') return 0; return Math.ceil(R.sell * D.BUY_MULT / Math.sqrt(S.mods(s).sell)); }
+    function contractCost(s, key) { const c = D.CONTRACTS[key]; return { gold: Math.max(c.min, Math.round(incomeRate(s) * 60 * c.incomeMin)) }; }
+
     // ── Player actions ───────────────────────────────────────────────────────
     const act = {
         chooseStartClass(s, job) {
@@ -864,10 +963,65 @@ RR.sim = (function () {
             const cost = discounted(s, S.recruitCost(s));
             if (!canAfford(s, cost)) return 'Not enough gold.';
             pay(s, cost);
-            const c = S.makeCharacter(s, job);
+            if (!s.applicants) S.rollApplicants(s);
+            const ap = s.applicants[job];
+            const c = S.makeCharacter(s, job, ap?.race);
+            if (ap) { c.name = ap.name; c.trait = ap.trait; c.look = ap.look; }
             c.work = jobUnlocked(s, 'forage') ? 'forage' : 'rest';
             s.roster.push(c);
-            S.addLog(s, `${c.name} the ${U.titleCase(c.race)} ${K.className(job)} joins the camp.`, 'story');
+            s.applicants[job] = (() => { const t = { roster: s.roster }; S.rollApplicants(t); return t.applicants[job]; })();   // a new face for that class
+            S.addLog(s, `${c.name} the ${c.trait ? D.TRAITS[c.trait].name + ' ' : ''}${U.titleCase(c.race)} ${K.className(job)} joins the camp.`, 'story');
+            return null;
+        },
+        setTactic(s, cid, i, field, value) {
+            const c = charById(s, cid); if (!c || !S.proj(s, 'p_battle_plans')) return;
+            c.tactics = c.tactics || [];
+            if (field === 'add') { if (c.tactics.length < 5) c.tactics.push({ when: 'boss', do: 'focus_boss' }); return; }
+            if (field === 'remove') { c.tactics.splice(i, 1); return; }
+            if (field === 'up' && i > 0) { [c.tactics[i - 1], c.tactics[i]] = [c.tactics[i], c.tactics[i - 1]]; return; }
+            if (c.tactics[i] && (field === 'when' || field === 'do')) c.tactics[i][field] = value;
+        },
+        buildFloor(s, section) {
+            const sec = D.CAMP_SECTIONS[section]; if (!sec) return;
+            if (sec.needs && !S.bld(s, sec.needs)) return `Build the ${D.BUILDINGS[sec.needs].name} first.`;
+            s.campFloors = s.campFloors || {};
+            const t = s.campFloors[section] || 0; if (t >= D.CAMP_TIERS.length) return 'Fully built.';
+            const cost = D.campTierCost(section, t);
+            if (!canAfford(s, cost)) return 'Cannot afford.';
+            pay(s, cost); s.campFloors[section] = t + 1;
+            S.addLog(s, `🔨 ${sec.name}: ${D.CAMP_TIERS[t].name} laid.`, 'story'); cue('build');
+            return null;
+        },
+        tameBeast(s, key) {
+            const b = D.BEASTS[key]; if (!b || !beastsUnlocked(s)) return 'Locked.';
+            if (s.persist.beasts[key]) return 'Already tamed.';
+            if (!canAfford(s, b.cost)) return 'Cannot afford.';
+            pay(s, b.cost); s.persist.beasts[key] = { level: 1 };
+            S.addLog(s, `🐾 Tamed a ${b.name}! Assign it to a company from its lane.`, 'story'); cue('promote');
+            return null;
+        },
+        trainBeast(s, key) {
+            const st = s.persist.beasts[key]; if (!st) return;
+            if (st.level >= D.BEAST_MAX_LEVEL) return 'Max level.';
+            const cost = D.beastTrainCost(D.BEASTS[key], st.level);
+            if (!canAfford(s, cost)) return 'Cannot afford.';
+            pay(s, cost); st.level++;
+            return null;
+        },
+        assignBeast(s, partyId, key) {
+            const p = s.parties.find(q => q.id === partyId); if (!p) return;
+            const b = D.BEASTS[key]; if (!b || !s.persist.beasts[key]) return;
+            p.beasts = p.beasts || {};
+            for (const q of s.parties) if (q.beasts?.[b.kind] === key) q.beasts[b.kind] = null;
+            p.beasts[b.kind] = key;
+            return null;
+        },
+        unassignBeast(s, partyId, kind) { const p = s.parties.find(q => q.id === partyId); if (p?.beasts) p.beasts[kind] = null; },
+        rerollApplicants(s) {
+            const cost = discounted(s, D.APPLICANT_REROLL(s.applicantRerolls || 0));
+            if (!canAfford(s, cost)) return 'Not enough gold.';
+            pay(s, cost); s.applicantRerolls = (s.applicantRerolls || 0) + 1;
+            S.rollApplicants(s);
             return null;
         },
         buildingCost(s, key) {
@@ -900,7 +1054,63 @@ RR.sim = (function () {
             const cost = craftCost(s, key);
             if (!canAfford(s, cost)) return 'Not enough materials.';
             pay(s, cost);
-            return S.makeItem(s, key);
+            return S.makeItem(s, key, 0, D.RECIPES[key].tier);
+        },
+        // ── Gold & tome sinks ──
+        rerollAffixes(s, uid) {
+            const it = s.items[uid]; if (!it) return 'No such item.';
+            if (S.bld(s, 'forge') < 1) return 'Needs a Forge.';
+            const cost = rerollCostFor(s, uid);
+            if (!canAfford(s, cost)) return 'Not enough gold.';
+            pay(s, cost);
+            const tier = affixTierOf(it);
+            const inscribed = (it.affixes || []).filter(a => a.inscribed);
+            it.affixes = S.rollGearAffixes(it.key, tier);
+            if (!it.affixes.length) it.affixes.push(S.rollAffixLine(tier));      // a paid reroll always gives at least one line
+            for (const a of inscribed) it.affixes.push(Object.assign(S.rollAffixLine(tier, it.affixes.map(x => x.stat)), { inscribed: true }));
+            it.rerolls = (it.rerolls || 0) + 1;
+            return null;
+        },
+        inscribe(s, uid) {
+            const it = s.items[uid]; if (!it) return 'No such item.';
+            if ((it.affixes || []).some(a => a.inscribed)) return 'Already inscribed.';
+            if (!canAfford(s, D.INSCRIBE_COST)) return `Needs ${D.INSCRIBE_COST.tome} Arcane Tomes.`;
+            pay(s, D.INSCRIBE_COST);
+            it.affixes = it.affixes || [];
+            it.affixes.push(Object.assign(S.rollAffixLine(affixTierOf(it), it.affixes.map(a => a.stat)), { inscribed: true }));
+            return null;
+        },
+        buy(s, key, amt) {
+            const price = buyPrice(s, key); if (!price) return 'Not for sale.';
+            amt = Math.min(amt, Math.floor((s.resources.gold || 0) / price));
+            if (amt <= 0) return 'Not enough gold.';
+            s.resources.gold -= amt * price; s.resources[key] = (s.resources[key] || 0) + amt;
+            return null;
+        },
+        hireContract(s, key) {
+            const c = D.CONTRACTS[key]; if (!c) return;
+            if (c.unlock && !S.proj(s, c.unlock)) return 'Locked.';
+            if (S.buffActive(s, key)) return 'Already active.';
+            const cost = contractCost(s, key);
+            if (!canAfford(s, cost)) return 'Not enough gold.';
+            pay(s, cost);
+            s.buffs.push({ key, until: s.time + c.duration, name: c.name });
+            S.addLog(s, `Contract signed: ${c.name} (${c.desc}).`, 'project');
+            return null;
+        },
+        tomeInsight(s, cid) {
+            const c = charById(s, cid); if (!c) return;
+            const n = D.TOME_INSIGHT_COST(c.tomeSp || 0);
+            if ((s.resources.tome || 0) < n) return `Needs ${n} Arcane Tomes.`;
+            s.resources.tome -= n; c.tomeSp = (c.tomeSp || 0) + 1; K.autoSpend(c);
+            return `${c.name} gains a skill point from the tomes.`;
+        },
+        tomeLore(s, realmKey) {
+            if (!s.unlockedRealms[realmKey]) return 'Unknown realm.';
+            if ((s.resources.tome || 0) < D.TOME_LORE_COST) return `Needs ${D.TOME_LORE_COST} Arcane Tomes.`;
+            const ms = mastery(s, realmKey); if (ms.level >= 99) return 'Mastery maxed.';
+            s.resources.tome -= D.TOME_LORE_COST; ms.level++;
+            return `${D.REALMS[realmKey].name} mastery ${ms.level}.`;
         },
         enchant(s, uid) {
             const it = s.items[uid]; if (!it) return 'No such item.';
@@ -995,6 +1205,42 @@ RR.sim = (function () {
         sell, clickGlint, resolveOpportunity, resumeParty,
     };
 
+    // ── Forecast: silent simulated runs on a throwaway copy of the state ─────
+    // Opportunities take their auto choice; stamina is ignored. Returns null if the party is empty.
+    function forecast(s, partyId, realm, tier, n = 30, budgetMs = 350) {
+        const src = s.parties.find(q => q.id === partyId);
+        if (!src || !src.members.length || !realm) return null;
+        const was = fxEnabled; fxEnabled = false;
+        const out = { runs: 0, wins: 0, gold: 0, time: 0, bosses: 0 };
+        try {
+            const c = JSON.parse(S.serialize(s));
+            c.parties = c.parties.map(q => Object.assign(q, { fx: [], run: null }));
+            c.opportunities = []; c.glint = null; c.log = []; c.incomeLog = [];
+            const p = c.parties.find(q => q.id === partyId);
+            p.realm = realm; p.tier = tier; p.log = [];
+            c.unlockedRealms[realm] = true;
+            const t0 = Date.now();
+            while (out.runs < n && Date.now() - t0 < budgetMs) {
+                for (const id of p.members) { const ch = charById(c, id); if (ch) ch.stamina = S.STAMINA_MAX; }
+                const goldBefore = c.resources.gold, tStart = c.time;
+                p.status = 'resting'; p.run = null;
+                startRun(c, p, 0);
+                let guard = 0;
+                while (p.status === 'run' && guard++ < 20000) {
+                    c.time += 0.1;
+                    if (p.run.phase === 'opportunity') { const o = c.opportunities.find(x => x.id === p.run.oppId); if (o) resolveOpportunity(c, o.id, null, true); else { p.run.phase = 'pause'; p.run.nodeIdx++; } }
+                    else updateRun(c, p, 0.1);
+                }
+                c.opportunities = [];
+                out.runs++;
+                if (p.status === 'resting') out.wins++;
+                if (p.run?.bossDown || p.history[p.history.length - 1] === 1 && D.REALMS[realm].boss) out.bosses++;
+                out.gold += c.resources.gold - goldBefore; out.time += c.time - tStart;
+            }
+        } finally { fxEnabled = was; }
+        return out.runs ? { runs: out.runs, winRate: out.wins / out.runs, goldPerRun: out.gold / out.runs, secPerRun: out.time / out.runs } : null;
+    }
+
     // ── Rift Collapse ────────────────────────────────────────────────────────
     // Parts of the collapse value (unrounded), shared by collapseValue and the UI tooltip.
     function collapseBreakdown(s) {
@@ -1021,7 +1267,7 @@ RR.sim = (function () {
         ns.nextCharId = s.nextCharId;
         for (const old of s.roster.slice(0, S.rosterCap(ns))) {
             const c = S.makeCharacter(ns, old.origin || old.job, old.race);
-            Object.assign(c, { id: old.id, name: old.name, look: old.look, xp: old.xp * keep });
+            Object.assign(c, { id: old.id, name: old.name, look: old.look, xp: old.xp * keep, trait: old.trait });
             K.autoSpend(c);
             ns.roster.push(c);
         }
@@ -1029,6 +1275,7 @@ RR.sim = (function () {
         ns.parties = [S.makeParty(ns, 0)];
         while (ns.parties.length < S.maxParties(ns)) ns.parties.push(S.makeParty(ns, ns.parties.length));
         ns.parties[0].members = ns.roster.slice(0, S.partyCap(ns)).map(c => c.id);
+        ns.parties.forEach((q, i) => { if (s.parties[i]?.beasts) q.beasts = Object.assign({}, s.parties[i].beasts); });   // beasts stay with their banners
         ns.parties[0].realm = 'wild_frontiers';
         ns.stats.lifetime = {};
         S.addLog(ns, `The rift collapses and re-forms. You gained ${gain} Rift Shards. (Collapse #${P.collapses})`, 'story');
@@ -1049,6 +1296,6 @@ RR.sim = (function () {
     return {
         NODE_GAP, ROUND, OPP_TIMER, step, act, setFx, canStart, runCost, realmStats, mastery, masteryNeed, charById, partyOf, isAway, invMap,
         jobUnlocked, canAfford, runOf, incomeRate, collapse, collapseGain, collapseValue, collapseBreakdown, buyCollapseUpgrade, addRes, pickBrew, oppDef, relicInfo,
-        recipeBlocker, craftCost, enchantCostFor, salvageValue, bestSmith, discount, lootMultFor,
+        forecast, checkChance, beastsUnlocked, beastOf, packBonus, recipeBlocker, craftCost, enchantCostFor, salvageValue, rerollCostFor, buyPrice, contractCost, affixTierOf, bestSmith, discount, lootMultFor,
     };
 })();

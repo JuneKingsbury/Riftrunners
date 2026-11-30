@@ -184,6 +184,61 @@ RR.data = (function () {
     }
     const MAX_ENCHANT = 10;
 
+    // ── Gear affixes: random bonus lines rolled on dropped & crafted items ───
+    // value = base × tier × roll(0.6–1.25); tier is the realm act (drops) or recipe tier (crafts).
+    const GEAR_AFFIXES = {
+        maxHp:   { name: 'of Vigor',      base: 6,   weight: 12 },
+        maxMp:   { name: 'of the Well',   base: 4,   weight: 8 },
+        atk:     { name: 'of Might',      base: 1.6, weight: 10 },
+        mat:     { name: 'of Sorcery',    base: 1.6, weight: 10 },
+        def:     { name: 'of Warding',    base: 1.4, weight: 10 },
+        mdf:     { name: 'of the Ward',   base: 1.4, weight: 8 },
+        spd:     { name: 'of Haste',      base: 0.4, weight: 4, min: 1 },
+        eva:     { name: 'of Shadows',    base: 1.2, weight: 6 },
+        crit:    { name: 'of Precision',  base: 1.2, weight: 6 },
+        mpRegen: { name: 'of Flow',       base: 0.5, weight: 5, min: 1 },
+        lootPct: { name: 'of Plunder',    base: 1.5, weight: 5, label: '% loot' },
+        xpPct:   { name: 'of Learning',   base: 2.5, weight: 5, label: '% XP' },
+    };
+    const AFFIX_COUNT = { common: [0, 1], uncommon: [1, 1], rare: [1, 2], legendary: [2, 3] };
+    function rerollCost(it, rerolls) {
+        const r = { common: 1, uncommon: 2, rare: 5, legendary: 12 }[it.rarity || 'common'];
+        return { gold: Math.round(150 * r * Math.pow(1.6, rerolls || 0) * Math.max(1, itemPower(it) / 6)) };
+    }
+    const INSCRIBE_COST = { tome: 2 };
+
+    // Market buying: a gold sink for whatever the camp is short on (×4 the sell price).
+    const BUY_MULT = 4;
+    // Tavern Contracts: timed boons paid for with gold. Cost tracks your income, so they stay relevant.
+    const CONTRACTS = {
+        scouts:   { name: 'Scout Guild', desc: '+30% loot from every source', duration: 600, incomeMin: 8, min: 300 },
+        drill:    { name: 'Drill Sergeant', desc: '+50% combat XP', duration: 600, incomeMin: 6, min: 250 },
+        teamster: { name: 'Teamsters', desc: '−30% walking time', duration: 600, incomeMin: 5, min: 200 },
+        medics:   { name: 'Hired Medics', desc: '+15% max HP on expeditions', duration: 600, incomeMin: 7, min: 300, unlock: 'p_field_medic' },
+    };
+    // Tome uses besides Read Tome.
+    const TOME_INSIGHT_COST = n => 3 + 2 * n;     // tomes for the nth bonus skill point
+    const TOME_LORE_COST = 2;                     // tomes for a realm mastery level
+
+    // ── Recruit traits (Rifthold-style personalities, rolled per applicant) ──
+    // stat: % multipliers on base stats; the rest are read by the sim.
+    const TRAITS = {
+        brave:       { name: 'Brave', desc: '+10% damage dealt.', dmg: 0.1, weight: 10 },
+        sturdy:      { name: 'Sturdy', desc: '+12% max HP.', stat: { maxHp: 0.12 }, weight: 10 },
+        quick:       { name: 'Quick', desc: '+1 SPD.', flat: { spd: 1 }, weight: 7 },
+        lucky:       { name: 'Lucky', desc: '+5 CRIT and +3% company loot.', flat: { crit: 5 }, loot: 0.03, weight: 7 },
+        studious:    { name: 'Studious', desc: '+15% combat XP.', xp: 0.15, weight: 9 },
+        tireless:    { name: 'Tireless', desc: 'Runs cost 25% less stamina.', staminaCost: 0.75, weight: 8 },
+        industrious: { name: 'Industrious', desc: '+20% camp job speed.', job: 1.2, weight: 9 },
+        arcane:      { name: 'Arcane-Touched', desc: '+15% max MP, +6% MAT.', stat: { maxMp: 0.15, mat: 0.06 }, weight: 8 },
+        cautious:    { name: 'Cautious', desc: '+10% DEF and MDF.', stat: { def: 0.1, mdf: 0.1 }, weight: 8 },
+        greedy:      { name: 'Greedy', desc: '+8% company gold, but −5% combat XP.', gold: 0.08, xp: -0.05, weight: 6 },
+        lazy:        { name: 'Lazy', desc: '−20% camp job speed, but +40% stamina recovery.', job: 0.8, regen: 1.4, weight: 5 },
+        clumsy:      { name: 'Clumsy', desc: '−4 EVA, but +12% combat XP (learns from mistakes).', flat: { eva: -4 }, xp: 0.12, weight: 5 },
+        reckless:    { name: 'Reckless', desc: '+15% damage dealt, −10% max HP.', dmg: 0.15, stat: { maxHp: -0.1 }, weight: 5 },
+    };
+    const APPLICANT_REROLL = n => ({ gold: Math.round(60 * Math.pow(1.5, n)) });
+
     // ── Camp jobs (Melvor-style skills trained by resting adventurers) ────────
     const JOBS = {
         rest:     { name: 'Rest', icon: 'buildings/bed.png', desc: 'Double stamina recovery.', unlock: null },
@@ -215,6 +270,22 @@ RR.data = (function () {
         mana_well:       { name: 'Mana Well', sprite: 'buildings/mana_crystal.png', cost: { gold: 1500, runite: 10, void_essence: 3 }, growth: 1.2, first: 'Taps a mana well that empowers every spellcaster.', desc: '+8% MP regeneration, +3% MAT for everyone.', reveal: { void_essence: 1 } },
     };
 
+    // ── Camp sections: lay paths, then floors, then raise walls (pure camp upgrades) ──
+    // Each tier: +5% speed for that job (Rest: +8% stamina recovery). needs = building required.
+    const CAMP_SECTIONS = {
+        rest:    { name: 'Bunks', needs: null, floors: ['floors/gravel_path.png', 'floors/wood_floor.png', 'floors/wood_floor.png'], wall: 'buildings/wood_wall.png', props: ['buildings/rug.png', 'buildings/personal_chest.png'], mult: 1 },
+        forage:  { name: 'Garden', needs: 'herb_garden', floors: ['floors/gravel_path.png', 'floors/brick_path.png', 'floors/verdant_floor.png'], wall: 'buildings/fence.png', props: ['buildings/crate.png'], mult: 1 },
+        smith:   { name: 'Smithy', needs: 'forge', floors: ['floors/gravel_path.png', 'floors/stone_floor.png', 'floors/brick_floor.png'], wall: 'buildings/stone_wall.png', props: ['buildings/material_shelf.png', 'buildings/torch.png'], mult: 1.3 },
+        alchemy: { name: 'Laboratory', needs: 'alchemy_lab', floors: ['floors/gravel_path.png', 'floors/stone_floor.png', 'floors/ritual_chalk.png'], wall: 'buildings/brick_wall.png', props: ['buildings/shelf.png'], mult: 1.3 },
+        study:   { name: 'Study Hall', needs: 'library', floors: ['floors/gravel_path.png', 'floors/wood_floor.png', 'floors/university_floor.png'], wall: 'buildings/university_wall.png', props: ['buildings/rug.png', 'buildings/torch.png'], mult: 1.5 },
+    };
+    const CAMP_TIERS = [
+        { name: 'Gravel paths', cost: { gold: 200, stone: 40 } },
+        { name: 'Proper floors', cost: { gold: 1500, wood: 150, stone: 120 } },
+        { name: 'Walls & roof beams', cost: { gold: 8000, wood: 400, stone: 400, iron: 25 } },
+    ];
+    function campTierCost(section, tier) { const m = CAMP_SECTIONS[section].mult; const c = {}; for (const k in CAMP_TIERS[tier].cost) c[k] = Math.round(CAMP_TIERS[tier].cost[k] * m); return c; }
+
     // ── Rift Projects (Paperclips-style: appear when triggered, one-time) ─────
     const PROJECTS = {
         p_field_journal:  { name: 'Field Journal', cost: { gold: 20 }, trigger: s => s.stats.runs >= 2, desc: 'Track win rate and gold per hour for every company.', log: 'You start jotting down what comes back through the rift.' },
@@ -236,6 +307,7 @@ RR.data = (function () {
         p_resonance:      { name: 'Rift Resonance', cost: { gold: 8000, void_essence: 20 }, trigger: s => s.parties.length >= 3, desc: '+15% loot for each distinct realm chain your companies are running at once.', log: 'Run many rifts at once and they begin to hum together.' },
         p_veteran_drills: { name: 'Veteran Drills', cost: { gold: 5000, tome: 3 }, trigger: s => avgLevel(s) >= 15, desc: '+30% combat XP for all adventurers.', log: 'Old hands teach new tricks.' },
         p_mastery_insight:{ name: 'Mastery Insight', cost: { gold: 3000, tome: 2 }, trigger: s => maxMastery(s) >= 10, desc: 'Doubles realm mastery XP.', log: 'Every corridor is starting to look familiar.' },
+        p_battle_plans:   { name: 'Battle Plans', cost: { gold: 2500, tome: 1 }, trigger: s => s.stats.bossKills >= 1 || s.persist.collapses > 0, desc: 'Unlocks Tactics: simple if-then rules for each adventurer ("if a boss is present, target the boss").', log: 'Chalk diagrams cover the mess tent wall.' },
         p_collapse_theory:{ name: 'Collapse Theory', cost: { void_essence: 10, gold: 5000 }, trigger: s => s.stats.bossKills >= 1, desc: 'Unlocks Rift Collapse: reset your camp for permanent Rift Shards.', log: 'The boss\'s death sends a crack through the rift itself. It could all come down.' },
     };
     function maxTierCleared(s) { let m = 0; for (const k in s.realmStats) m = Math.max(m, s.realmStats[k].maxTier || 0); return m; }
@@ -257,6 +329,55 @@ RR.data = (function () {
             choices: [{ label: 'Wake it', hint: 'An elite fight: items and relics drop more often', effect: { eliteFight: true } }, { label: 'Sneak past', hint: 'Nothing', effect: {} }],
         },
     };
+    // Puzzles (party skill checks), NPC encounters and trap rooms. kind drives the lane icon/colour.
+    // check: { tag, win, lose } succeeds with 40% + 15% per member who fits the tag (max 90%).
+    //   tags: mind = casters (MAT > ATK), nimble = EVA 10+ or ranged, stout = front row.
+    Object.assign(OPPORTUNITIES, {
+        rune_lock: {
+            kind: 'puzzle', title: 'Rune Lock', text: 'A vault door is sealed by shifting runes. Someone sharp could read the sequence.', safe: 1, best: 0,
+            choices: [{ label: 'Decipher it', hint: 'Mind check: ×3 chest, or a magic backlash', effect: { check: { tag: 'mind', win: { chestMult: 3 }, lose: { healPct: -0.15 } } } }, { label: 'Move on', hint: 'Nothing', effect: {} }],
+        },
+        pressure_plates: {
+            kind: 'puzzle', title: 'Pressure Plates', text: 'A tiled hall clicks underfoot. The safe path is there, if you are quick enough to find it.', safe: 1, best: 0,
+            choices: [{ label: 'Dance across', hint: 'Nimble check: next chest ×2.5, or a trap', effect: { check: { tag: 'nimble', win: { nextChestMult: 2.5 }, lose: { trap: 1.5 } } } }, { label: 'Go around', hint: 'Lose a little time, nothing else', effect: {} }],
+        },
+        sealed_gate: {
+            kind: 'puzzle', title: 'Rusted Gate', text: 'A portcullis blocks a side room glittering with coin. It might lift with enough muscle.', safe: 1, best: 0,
+            choices: [{ label: 'Force it', hint: 'Stout check: big gold, or strained backs (−10% HP)', effect: { check: { tag: 'stout', win: { gold: 90 }, lose: { healPct: -0.1 } } } }, { label: 'Leave it', hint: 'Nothing', effect: {} }],
+        },
+        riddle_statue: {
+            kind: 'puzzle', title: 'Riddling Statue', text: '"Answer true and learn; answer false and burn." The statue\'s eyes glow.', safe: 1, best: 0,
+            choices: [{ label: 'Answer', hint: 'Mind check: XP for all, or a fight', effect: { check: { tag: 'mind', win: { xp: 60 }, lose: { battle: true } } } }, { label: 'Stay silent', hint: 'Nothing', effect: {} }],
+        },
+        wandering_merchant: {
+            kind: 'npc', title: 'Wandering Merchant', text: 'A cloaked peddler with an overloaded pack waves you over. "Rare goods, fair prices!"', safe: 1, best: 0,
+            choices: [{ label: 'Buy a mystery item', hint: 'Pay gold (scaled): an uncommon item', effect: { gold: -60, item: 'uncommon' } }, { label: 'Wave politely', hint: 'Nothing', effect: {} }],
+        },
+        lost_scout: {
+            kind: 'npc', title: 'Lost Scout', text: 'A scout from another camp, half-starved and turned around. She knows these halls.', safe: 0, best: 0,
+            choices: [{ label: 'Share rations', hint: 'She marks a cache: next chest ×2, heal 10%', effect: { nextChestMult: 2, healPct: 0.1 } }, { label: 'Rob her', hint: 'Some gold, and a tougher fight ahead', effect: { gold: 40, extraCombat: 1.3 } }],
+        },
+        wounded_knight: {
+            kind: 'npc', title: 'Wounded Knight', text: 'A knight leans on a broken blade. "Help me finish the beast that did this, and my reward is yours."', safe: 1, best: 0,
+            choices: [{ label: 'Join the hunt', hint: 'An elite fight, then a rare item', effect: { eliteFight: true, item: 'rare' } }, { label: 'Bandage and go', hint: 'Heal party 10%', effect: { healPct: 0.1 } }],
+        },
+        hermit_alchemist: {
+            kind: 'npc', title: 'Hermit Alchemist', text: 'A hermit stirs a bubbling pot in an alcove. "Taste-testers wanted. Mostly safe."', safe: 1, best: 0,
+            choices: [{ label: 'Drink up', hint: '75%: heal 30% and +1 Battle Tonic. 25%: lose 15% HP', effect: { gamble: { p: 0.75, win: { healPct: 0.3, res: { battle_tonic: 1 } }, lose: { healPct: -0.15 } } } }, { label: 'Buy potions', hint: 'Pay gold (scaled): 3 Health Potions', effect: { gold: -25, res: { health_potion: 3 } } }],
+        },
+        spike_corridor: {
+            kind: 'trap', title: 'Spike Corridor', text: 'Holes line the walls of a narrow corridor. Bones line the floor.', safe: 1, best: 0,
+            choices: [{ label: 'Sprint through', hint: 'Nimble check: a chest beyond, or a nasty trap', effect: { check: { tag: 'nimble', win: { chestMult: 2 }, lose: { trap: 2.5 } } } }, { label: 'Find a detour', hint: 'Small trap risk', effect: { gamble: { p: 0.7, win: {}, lose: { trap: 0.7 } } } }],
+        },
+        collapsing_bridge: {
+            kind: 'trap', title: 'Collapsing Bridge', text: 'A rope bridge sways over a chasm. On the far side, an untouched shrine.', safe: 1, best: 0,
+            choices: [{ label: 'Cross carefully', hint: 'Stout check: XP and gold, or a fall (−20% HP)', effect: { check: { tag: 'stout', win: { xp: 40, gold: 50 }, lose: { healPct: -0.2 } } } }, { label: 'Turn back', hint: 'Nothing', effect: {} }],
+        },
+        gas_vent: {
+            kind: 'trap', title: 'Poison Vents', text: 'Green mist hisses from the floor around a gilded coffer.', safe: 1, best: 0,
+            choices: [{ label: 'Hold your breath', hint: '60%: ×2.5 chest. 40%: everyone loses 12% HP', effect: { gamble: { p: 0.6, win: { chestMult: 2.5 }, lose: { healPct: -0.12 } } } }, { label: 'Back away', hint: 'Nothing', effect: {} }],
+        },
+    });
     // Riftbreakers events: { title, text, realms?, choices: [{ label, effect: { gold, xp, healPct, item, relic, memberStatMods, loseItem, battle }, resultText }] }
     function eventHint(e) {
         const p = [];
@@ -283,6 +404,69 @@ RR.data = (function () {
         REALM_EVENTS[ev.id] = { title: ev.title, text: ev.text, choices, best: vals.indexOf(Math.max(...vals)), safe: safeIdx < 0 ? 0 : safeIdx, realms: new Set([rk, ...(ev.realms || [])]) };
     }
 
+    // ── Beasts (unlocked after the first Rift Collapse; kept through collapses) ──
+    // Each company has one pack-animal slot and one war-beast slot.
+    const BEASTS = {
+        pack_ox:      { kind: 'pack', name: 'Pack Ox', sprite: 'cow', cost: { gold: 2500, hides: 60, berries: 80 }, carry: 1, loot: 0.05, desc: '+1 potion carry, +5% loot.' },
+        pack_stag:    { kind: 'pack', name: 'Pack Stag', sprite: 'deer', cost: { gold: 7000, leather: 40, moonbloom: 60 }, carry: 1, loot: 0.08, walk: 0.06, desc: '+1 potion carry, +8% loot, +6% walking speed.' },
+        woolly_packer:{ kind: 'pack', name: 'Woolly Packer', sprite: 'sheep', cost: { gold: 15000, leather: 80, runite: 20 }, carry: 2, loot: 0.06, desc: '+2 potion carry, +6% loot.' },
+        war_hound:    { kind: 'war', name: 'War Hound', sprite: 'enemy_war_hound', job: 'wolf', cost: { gold: 3000, hides: 50, iron: 15 }, mult: 1, desc: 'A fast biter that fights beside the company.' },
+        dire_wolf:    { kind: 'war', name: 'Dire Wolf', sprite: 'enemy_dire_wolf', job: 'wolf', cost: { gold: 9000, leather: 50, iron: 40 }, mult: 1.45, desc: 'Bigger, hungrier, harder to put down.' },
+        thornboar:    { kind: 'war', name: 'Thornboar', sprite: 'enemy_thornboar', job: 'boar', cost: { gold: 16000, leather: 60, runite: 25 }, mult: 1.6, desc: 'A charging tank with a thick hide.' },
+    };
+    const BEAST_MAX_LEVEL = 10;
+    // Pack: +1% loot per level, +1 carry at Lv 5 and 10. War: +12% stats per level.
+    function beastTrainCost(b, lv) { const g = b.cost.gold; return { gold: Math.round(g * 0.4 * Math.pow(1.45, lv - 1)), berries: 20 * lv, hides: 10 * lv }; }
+
+    // ── Achievements (permanent; each one gives +1% loot forever) ───────────
+    // L = lifetime counters in persist.life (kept through collapses).
+    const ACHIEVEMENTS = {
+        first_run:   { name: 'Through the Rift', desc: 'Complete a run.', test: (s, L) => L.runs >= 1 },
+        runs_100:    { name: 'Regulars', desc: 'Complete 100 runs (lifetime).', test: (s, L) => L.runs >= 100 },
+        runs_1000:   { name: 'Rift Commuters', desc: 'Complete 1,000 runs (lifetime).', test: (s, L) => L.runs >= 1000 },
+        first_boss:  { name: 'Giant Slayer', desc: 'Defeat a boss.', test: (s, L) => L.bosses >= 1 },
+        bosses_25:   { name: 'Trophy Wall', desc: 'Defeat 25 bosses (lifetime).', test: (s, L) => L.bosses >= 25 },
+        bosses_100:  { name: 'Bane of Thrones', desc: 'Defeat 100 bosses (lifetime).', test: (s, L) => L.bosses >= 100 },
+        kills_1k:    { name: 'Thinning the Herd', desc: 'Defeat 1,000 enemies (lifetime).', test: (s, L) => L.kills >= 1000 },
+        kills_10k:   { name: 'Rift Reaper', desc: 'Defeat 10,000 enemies (lifetime).', test: (s, L) => L.kills >= 10000 },
+        gold_10k:    { name: 'Coin Purse', desc: 'Earn 10,000 gold (lifetime).', test: (s, L) => L.gold >= 1e4 },
+        gold_1m:     { name: 'Rift Tycoon', desc: 'Earn 1,000,000 gold (lifetime).', test: (s, L) => L.gold >= 1e6 },
+        roster_6:    { name: 'Full Table', desc: 'Have 6 adventurers at once.', test: s => s.roster.length >= 6 },
+        roster_10:   { name: 'Mess Hall', desc: 'Have 10 adventurers at once.', test: s => s.roster.length >= 10 },
+        three_co:    { name: 'Three Banners', desc: 'Run three companies.', test: s => s.parties.length >= 3 },
+        promoted:    { name: 'Moving Up', desc: 'Promote an adventurer.', test: s => s.roster.some(c => c.origin) },
+        level_30:    { name: 'Veteran', desc: 'Reach Lv 30 with anyone.', test: s => s.roster.some(c => U.levelFromXp(c.xp) >= 30) },
+        level_50:    { name: 'Legend of the Rift', desc: 'Reach Lv 50 with anyone.', test: s => s.roster.some(c => U.levelFromXp(c.xp) >= 50) },
+        relics_5:    { name: 'Curio Cabinet', desc: 'Own 5 relics.', test: s => s.relics.length >= 5 },
+        relics_15:   { name: 'Reliquary', desc: 'Own 15 relics.', test: s => s.relics.length >= 15 },
+        legendary:   { name: 'Once in a Lifetime', desc: 'Own a legendary item.', test: s => Object.values(s.items).some(i => CT.items[i.key]?.rarity === 'legendary') },
+        enchant_10:  { name: 'Overcharged', desc: 'Enchant an item to +10.', test: s => Object.values(s.items).some(i => i.ench >= 10) },
+        tier_5:      { name: 'Deeper', desc: 'Clear Tier 5 anywhere.', test: s => maxTierCleared(s) >= 5 },
+        tier_10:     { name: 'Deeper Still', desc: 'Clear Tier 10 anywhere.', test: s => maxTierCleared(s) >= 10 },
+        tier_15:     { name: 'The Bottom', desc: 'Clear Tier 15 anywhere.', test: s => maxTierCleared(s) >= 15 },
+        all_chains:  { name: 'Cartographer', desc: 'Discover a realm in every chain.', test: s => CHAIN_ORDER.every(ch => REALM_ORDER.some(k => REALMS[k].chain === ch && s.unlockedRealms[k])) },
+        collapse_1:  { name: 'It All Comes Down', desc: 'Collapse the rift.', test: s => s.persist.collapses >= 1 },
+        collapse_5:  { name: 'Serial Collapser', desc: 'Collapse the rift 5 times.', test: s => s.persist.collapses >= 5 },
+        pressure_3:  { name: 'Under Pressure', desc: 'Unlock Rift Pressure III.', test: s => s.pressureUnlocked >= 3 },
+        beast:       { name: 'Beast Friend', desc: 'Tame a beast.', test: s => Object.keys(s.persist.beasts || {}).length >= 1 },
+        tactician:   { name: 'Battle Planner', desc: 'Give an adventurer a tactic.', test: s => s.roster.some(c => c.tactics?.length) },
+        opps_50:     { name: 'Decisive', desc: 'Answer 50 Opportunities yourself (lifetime).', test: (s, L) => L.opps >= 50 },
+    };
+
+    // ── Rift Weather: a rotating world modifier (10–15 game minutes each) ───
+    // chains: limited to those realm chains (omit = everywhere). fx drives the lane visuals.
+    const WEATHER = {
+        clear:         { name: 'Clear Skies', desc: 'Nothing unusual in the rift.', weight: 30, fx: null },
+        gilded_winds:  { name: 'Gilded Winds', desc: '+25% gold from expeditions.', weight: 10, gold: 1.25, fx: { particle: 'gold', tint: 'rgba(255,210,90,0.06)' } },
+        crystal_surge: { name: 'Crystal Surge', desc: 'Crystal & Arcane realms: +50% loot.', weight: 10, chains: ['crystal', 'arcane'], loot: 1.5, fx: { particle: 'sparkle', tint: 'rgba(110,170,255,0.08)' } },
+        verdant_bloom: { name: 'Verdant Bloom', desc: 'Frontier & Verdant realms: +40% loot. Foraging +50%.', weight: 10, chains: ['scouting', 'verdant'], loot: 1.4, forage: 1.5, fx: { particle: 'petal', tint: 'rgba(120,220,120,0.05)' } },
+        void_tide:     { name: 'Void Tide', desc: 'Abyss, Void Pact & Unraveling realms: enemies +15% HP, but +40% loot.', weight: 8, chains: ['shadow', 'void_pact', 'chaos'], loot: 1.4, enemyHp: 1.15, fx: { particle: 'void', tint: 'rgba(120,60,200,0.12)', fog: 'rgba(110,60,180,' } },
+        arcane_storm:  { name: 'Arcane Storm', desc: '+25% combat XP and +25% MP regeneration.', weight: 8, xp: 1.25, mana: 1.25, fx: { particle: 'rain', tint: 'rgba(40,50,90,0.14)', lightning: true } },
+        rift_fog:      { name: 'Rift Fog', desc: 'Walking is 15% slower, but chests hold 50% more.', weight: 8, walk: 1.15, chest: 1.5, fx: { tint: 'rgba(150,150,160,0.06)', fog: 'rgba(190,190,205,' } },
+        ember_wind:    { name: 'Ember Wind', desc: 'Everyone hits 10% harder: your adventurers and their enemies.', weight: 8, dmg: 1.1, enemyAtk: 1.1, fx: { particle: 'ember', tint: 'rgba(255,120,40,0.06)' } },
+    };
+    const DAY_LENGTH = 480;   // game seconds per day/night cycle on the lanes
+
     // ── Rift Glints (golden cookies) & Collapse tree ─────────────────────────
     const GLINTS = {
         frenzy:     { weight: 40, name: 'Loot Frenzy', desc: '×3 loot for 30s', duration: 30 },
@@ -306,7 +490,7 @@ RR.data = (function () {
 
     return {
         RESOURCES, RESOURCE_ORDER, CHAINS, CHAIN_ORDER, ACT_MODS, REALMS, REALM_ORDER, MAX_TIER, tierMods, PRESSURE, DROPS, RARITY_BY_ACT, RELIC_BY_SOURCE,
-        RECIPES, TIER_REQ, itemPower, itemTier, enchantCost, MAX_ENCHANT, JOBS, POTIONS, BUILDINGS, PROJECTS, OPPORTUNITIES, REALM_EVENTS,
-        GLINTS, COLLAPSE_UPGRADES, maxTierCleared, maxMastery, avgLevel,
+        RECIPES, TIER_REQ, itemPower, itemTier, enchantCost, MAX_ENCHANT, GEAR_AFFIXES, AFFIX_COUNT, rerollCost, INSCRIBE_COST, BUY_MULT, CONTRACTS, TOME_INSIGHT_COST, TOME_LORE_COST, TRAITS, APPLICANT_REROLL, JOBS, POTIONS, BUILDINGS, PROJECTS, OPPORTUNITIES, REALM_EVENTS,
+        CAMP_SECTIONS, CAMP_TIERS, campTierCost, ACHIEVEMENTS, BEASTS, BEAST_MAX_LEVEL, beastTrainCost, WEATHER, DAY_LENGTH, GLINTS, COLLAPSE_UPGRADES, maxTierCleared, maxMastery, avgLevel,
     };
 })();

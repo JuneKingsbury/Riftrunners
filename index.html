@@ -44,7 +44,7 @@
 // Load scripts with a cache-buster so the browser never mixes an old cached file with new ones.
 (function () {
     const v = Date.now();
-    const files = ['js/util.js', 'js/content.js', 'js/data.js', 'js/classes.js', 'js/state.js', 'js/combat.js', 'js/sim.js', 'js/sound.js', 'js/bars.js', 'js/anim.js', 'js/render.js', 'js/ui.js', 'js/splash.js', 'js/main.js'];
+    const files = ['js/util.js', 'js/content.js', 'js/itemsprites.js', 'js/data.js', 'js/classes.js', 'js/state.js', 'js/combat.js', 'js/sim.js', 'js/sound.js', 'js/bars.js', 'js/anim.js', 'js/render.js', 'js/ui.js', 'js/splash.js', 'js/main.js'];
     document.querySelector('link[rel=stylesheet]').href = 'css/style.css?v=' + v;
     for (const f of files) { const el = document.createElement('script'); el.src = f + '?v=' + v; el.async = false; document.body.appendChild(el); }
 })();

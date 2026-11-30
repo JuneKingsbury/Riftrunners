@@ -76,7 +76,7 @@ RR.combat = (function () {
             st: {}, buffs: [], acts: [...K.actions(c), ...grants.acts], reaction: c.loadout?.reaction ? (K.rank(c, c.loadout.reaction) > 1 ? `${c.loadout.reaction}@${K.rank(c, c.loadout.reaction)}` : c.loadout.reaction) : null,
             movement: c.loadout?.movement || null, passives: supports, P: aggregate(supports), cds: {}, flags: {}, row: c.row,
             ranged: K.ranged(Object.assign({}, c, { gearItems: { weapon: c.gear.weapon != null ? inv[c.gear.weapon] : null } })), scale: 1 + 0.06 * (L - 1), lure: 0,
-            dmgDealt: 0, healDone: 0,
+            dmgDealt: 0, healDone: 0, tactics: (c.tactics || []).filter(r => r && r.when && r.do),
         };
     }
     function scaleOf(stats, mult) { const o = Object.assign({}, stats); for (const k in mult) if (o[k] != null) o[k] *= mult[k]; return o; }
@@ -447,6 +447,7 @@ RR.combat = (function () {
         const basicT = pickTargetFoe(B, u);
         const basic = estimate(B, u, C.abilities.attack, basicT) || 1;
         let best = { key: 'attack', targets: [basicT], score: 30 };
+        const cands = { attack: best };
         const lowMp = u.base.maxMp > 0 && u.mp < u.base.maxMp * 0.3;
         for (const key of u.acts) {
             if (!usable(B, u, key)) continue;
@@ -502,9 +503,55 @@ RR.combat = (function () {
             if (!targets) continue;
             if (a.mpCost && lowMp && !a.isHeal) score -= 12;
             score += Math.random() * 6;
+            cands[key] = { key, targets, score };
             if (score > best.score) best = { key, targets, score };
         }
+        if (u.tactics?.length) { const t = applyTactics(B, u, cands, best, fs, al); if (t) return t; }
         return best;
+    }
+
+    // ── Tactics (gambit-style rules set per adventurer) ──────────────────────
+    // First rule whose condition holds and whose action is possible decides the turn.
+    const TACTIC_WHEN = {
+        always:     { name: 'Always', test: () => true },
+        boss:       { name: 'A boss is present', test: (B, u, fs) => fs.some(f => f.boss) },
+        elite:      { name: 'An elite leader is present', test: (B, u, fs) => fs.some(f => f.affixes?.length) },
+        self_low:   { name: 'My HP is below 50%', test: (B, u) => u.hp < u.base.maxHp * 0.5 },
+        ally_low:   { name: 'An ally is below 50% HP', test: (B, u, fs, al) => al.some(x => !x.isSummon && x.hp < x.base.maxHp * 0.5) },
+        many_foes:  { name: '3+ enemies remain', test: (B, u, fs) => fs.length >= 3 },
+        one_foe:    { name: 'Only 1 enemy remains', test: (B, u, fs) => fs.length === 1 },
+        mp_high:    { name: 'My MP is above 60%', test: (B, u) => u.base.maxMp > 0 && u.mp > u.base.maxMp * 0.6 },
+        mp_low:     { name: 'My MP is below 30%', test: (B, u) => u.base.maxMp > 0 && u.mp < u.base.maxMp * 0.3 },
+        opening:    { name: 'First 2 rounds of a fight', test: B => B.round <= 2 },
+    };
+    const TACTIC_DO = {
+        attack:          { name: 'Basic attack' },
+        save_mp:         { name: 'Only use free skills' },
+        heal:            { name: 'Heal or cure if I can' },
+        support:         { name: 'Buff or debuff if I can' },
+        aoe:             { name: 'Use my best area skill' },
+        focus_boss:      { name: 'Target the boss / elite leader' },
+        focus_weakest:   { name: 'Target the weakest enemy' },
+        focus_strongest: { name: 'Target the strongest enemy' },
+    };
+    function retarget(c, t) { if (!c || !t) return c; const a = c.key === 'attack' ? C.abilities.attack : K.ability(c.key); if (a.isHeal || a.targetType === 'self' || a.targetType === 'ally' || a.isSummon || !c.targets[0] || c.targets[0].side === 'p') return c; return Object.assign({}, c, { targets: [t] }); }
+    function applyTactics(B, u, cands, best, fs, al) {
+        const list = Object.values(cands);
+        const top = f => list.filter(f).sort((a, b) => b.score - a.score)[0];
+        for (const r of u.tactics) {
+            const w = TACTIC_WHEN[r.when]; if (!w || !w.test(B, u, fs, al)) continue;
+            const d = r.do;
+            if (d.startsWith('skill:')) { const c = cands[d.slice(6)]; if (c) return c; continue; }
+            if (d === 'attack') return cands.attack;
+            if (d === 'save_mp') return top(c => c.key === 'attack' || !K.ability(c.key)?.mpCost) || cands.attack;
+            if (d === 'heal') { const c = top(c => c.key !== 'attack' && (K.ability(c.key).isHeal || K.ability(c.key).isCure)); if (c) return c; continue; }
+            if (d === 'support') { const c = top(c => c.key !== 'attack' && !K.ability(c.key).basePower && !K.ability(c.key).isHeal); if (c) return c; continue; }
+            if (d === 'aoe') { const c = top(c => c.key !== 'attack' && K.ability(c.key).basePower && (K.ability(c.key).aoe || K.ability(c.key).targetType === 'all')); if (c) return c; continue; }
+            if (d === 'focus_boss') { const t = fs.find(f => f.boss) || fs.find(f => f.affixes?.length); if (t) return retarget(best, t); continue; }
+            if (d === 'focus_weakest') return retarget(best, fs.reduce((a, b) => (a.hp < b.hp ? a : b)));
+            if (d === 'focus_strongest') return retarget(best, fs.reduce((a, b) => (stat(a, 'atk') + stat(a, 'mat') > stat(b, 'atk') + stat(b, 'mat') ? a : b)));
+        }
+        return null;
     }
 
     // ── Turn & round ─────────────────────────────────────────────────────────
@@ -591,5 +638,5 @@ RR.combat = (function () {
         return null;
     }
 
-    return { HARMFUL, STATUS_NAME, partyUnit, enemyUnit, newBattle, round, addStatus, addBuff, heal, applyDamage, perform, summon, stat, has, alive, aggregate, cure };
+    return { TACTIC_WHEN, TACTIC_DO, HARMFUL, STATUS_NAME, partyUnit, enemyUnit, newBattle, round, addStatus, addBuff, heal, applyDamage, perform, summon, stat, has, alive, aggregate, cure };
 })();

@@ -8,7 +8,8 @@ http://localhost:8000.
 ## Files
 | File | What it holds |
 |---|---|
-| `js/data.js` | All tuning data: realms, enemies and bosses (ported from Rifthold), roles, abilities, gear, buildings, projects, opportunities, glints, collapse tree |
+| `js/data.js` | All tuning data: realms, enemies and bosses (ported from Rifthold), roles, abilities, gear, buildings, projects, opportunities, glints, collapse tree, plus the expansion tables (gear affixes, traits, contracts, weather, beasts, camp sections, achievements) |
+| `js/itemsprites.js` | Fallback icon/worn sprites for items without their own art (borrowed from a similar item of the same slot and type) |
 | `js/state.js` | State shape, derived character stats, global multipliers (`mods`), save/load |
 | `js/sim.js` | Headless simulation: expedition state machine, combat, camp jobs, projects, glints, collapse, player actions |
 | `js/render.js` | Rift Lane renderer (per-party pixel diorama) and camp scene, composited from Rifthold's 16×16 skin |
@@ -49,38 +50,44 @@ http://localhost:8000.
 Post-port bot (greedy): first boss about 20–25 min, Collapse at about 40 min, Abyss at about 40 min, Kingdom at about 65 min, all 8 chains at about 100 min, with rising wipes from the Void Pact onward. The bot pushes faster than a person would.
 Runs average 35–45 s, about 25–60% of which is combat.
 
+## Expansion (Nov 2026)
+- **Gear affixes** (`GEAR_AFFIXES`): dropped and crafted items roll 0–3 bonus lines by rarity (stats, % loot, % XP), scaled by realm act or recipe tier, and scaled by enchanting. Items are named after their strongest affix ("Iron Sword of Might"). At the Forge (or from a Roster gear slot): 🎲 reroll affixes for gold (gets pricier each time) and ✎ Inscribe one extra line for 2 tomes.
+- **Gold sinks**: Market buying (about 4× the sell price), **Tavern Contracts** in the Market (10-minute boons priced from recent income), applicant rerolls, affix rerolls, beasts and camp works.
+- **Tome uses**: Read (XP), **Insight** (+1 skill point, costs 3, 5, 7… tomes), Inscribe (gear affix), **Realm Lore** in the Codex (+1 mastery level for 2 tomes).
+- **Recruit traits** (`TRAITS`): each class at the Tavern has a pre-rolled applicant (name, race, trait). Traits are kept through a collapse, and New applicants costs gold.
+- **Forecast** (📊 on each lane): `sim.forecast` runs silent runs on a JSON copy of the state, about 6 ms per 30 runs, and shows win %, gold per run and gold per hour (not counting rest) for nearby tiers.
+- **Opportunities**: 11 new generic ones: puzzles (party skill checks: mind / nimble / stout, with the success % shown), NPC encounters and trap rooms. Realm events are now 50% of the mix.
+- **Rift Weather** (`WEATHER`): rotates every 10–15 game minutes, with the next one shown in the sidebar. Some are global and some are limited to certain chains. Lanes get a tint, particles, fog and lightning, plus a **day/night cycle** (`DAY_LENGTH`, visual only).
+- **Beasts** (after the first Collapse, kept for good in `persist.beasts`): one pack animal (potion carry, loot, walk speed; it trails the company on the lane) and one war beast per company. A war beast is a permanent summon that scales with the company's level and keeps its wounds between fights. Tame and train them in the Camp's Beast Pen, and assign them from the lane's Beasts button.
+- **Tactics** (Battle Plans project, after the first boss): up to 5 if-then rules per adventurer (`TACTIC_WHEN`/`TACTIC_DO` in combat.js). They're checked before the normal AI scoring, and focus rules retarget the chosen skill.
+- **Achievements & Stats tab**: 30 achievements (each +1% loot forever), lifetime counters in `persist.life`, and a gold-per-hour SVG chart (one sample per game minute) with a table view.
+- **Boss title cards**: a `bossIntro` fx slides in a band with the boss sprite, name and phase count.
+- **Camp works** (`CAMP_SECTIONS`): each station gets gravel → floors → walls (+5% job speed per step, Bunks +8% rest recovery). They're drawn in the camp scene and reset with a collapse.
+- **QoL**: Forge recipe tiers can be collapsed, the Tavern sits below Adventurers, and you can enchant/reroll/inscribe from the Roster gear picker. On touch, tooltips are pinned to the tapped element for 6 s: info chips show on tap, buttons on press-and-hold.
+
 ## Known rough edges
-- Combat balance has only been checked by the bot. Boss realms (Treant, Colossus) wall the bot for a while, which may be too harsh or just right.
-- Gold piles up late in a run. It needs more sinks (building levels past 20, rerollable gear affixes, tavern contracts).
-- Tomes pile up, and Read Tome is the only real use for them.
-- Only one opportunity per run, and the 5 opportunity types repeat quickly.
+- Combat balance has only been checked by the bot. Boss realms (Treant, Colossus) wall the bot for a while, which may be too harsh or just right. The bot doesn't use the expansion systems (beasts, tactics, contracts, rerolls) yet.
+- Late-game gold now has sinks, but their prices are first guesses.
+- Only one opportunity per run.
 - Multiple alchemists can race for the same potion (harmless overshoot).
 - The UI re-renders non-lane tabs every 400 ms, so hovering a tooltip can flicker in rare cases.
-- No audio yet (Rifthold has a sound manifest that could be ported).
+- Some fallback worn sprites are loose matches: orb/focus implements use a lantern, banners use a drum, and four book/bead implements draw nothing. Boots and trinkets are never drawn on characters.
 
 ## Backlog / expansion ideas
-**Content**
-- Shadow, Void Pact, Chaos and Kingdom chains (sprites already exist in the skin; enemies and bosses are in Rifthold's config).
-- Rifthold puzzles, NPC encounters and traps as more Opportunity types (they already have safe defaults).
-- Realm events (Crystal Surge…) as rotating global modifiers, a "weather report" for the rift.
+**Maybe later** (deferred, Nov 2026)
 - Mutators as per-party toggles (Blood Moon: +50% enemy damage, +50% rare loot).
-- War beasts and pack animals as a party slot (pack animal = +potion carry, war beast = extra attacker).
-
-**Systems**
-- Gambit-style party tactics scripts (e.g. "if a boss is present, Mender holds Ward", "use tonic below 50% HP"). This is the Paperclips-like automation the second prestige layer could unlock.
-- A second prestige layer ("Sever the Anchor") that resets Rift Shards for a meta-currency, as in Paperclips' phase shifts.
-- Gear affixes, upgrading (+1…+10, Melvor-style) and a salvage loop.
-- Character traits from Rifthold (Brave, Lazy…) as recruit rolls. Rerolling recruits at the Tavern costs gold.
+- A second prestige layer ("Sever the Anchor") that resets Rift Shards for a meta-currency, as in Paperclips' phase shifts. Tactics could become its unlock.
 - Synergies (friend/rival bonuses) from Rifthold's social system, built up by being in the same party.
 - Mastery pool checkpoints (Melvor): spend pooled mastery XP for realm-wide bonuses.
-- Achievements and stats screen, plus a gold-per-hour graph.
-- Forecast (Rifthold's `expedition-forecast.js` idea): run 50 silent sims to show the party's win chance before switching realm or tier.
-
-**Visuals**
 - A larger "watch" view: click a lane to open a 2× fullscreen diorama with the full combat log.
-- Walking animation frames (the current bob uses one frame), and boss intro cards.
-- Day/night tint and realm weather on lanes.
-- Camp scene grows with building levels (more beds, tents, carts).
+
+**Decided against**
+- Walking animation frames: the current single-frame bob reads fine.
+
+**Other ideas**
+- More than one opportunity per run at higher tiers.
+- Potion thresholds as tactics ("drink below 50%").
+- Teach the balance bot to use beasts, tactics, contracts and rerolls.
 
 ## Audio (`js/sound.js`)
 A port of Riftbreakers' sound manager (which itself follows Rifthold's), using the same `audio/` files (copied from Riftbreakers).

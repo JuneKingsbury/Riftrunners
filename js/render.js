@@ -37,7 +37,10 @@ RR.gfx = (function () {
     // Composite adventurer sprite: body → hair → tinted shirt → armor → helmet → weapon.
     const charCache = new Map();
     function gearKey(c, slot) { const uid = c.gear[slot]; const it = uid != null ? RR.state.current?.items[uid] : null; return it ? it.key : null; }
-    function wornSprite(key) { if (!key) return null; const im = img(`equipment_worn/${key}.png`); return im._bad ? null : im; }
+    // Items without their own worn art borrow a similar item's (js/itemsprites.js).
+    function wornPath(key) { const fb = RR.itemSprites?.[key]; return fb && 'worn' in fb ? fb.worn : `equipment_worn/${key}.png`; }
+    function iconPath(key) { return RR.itemSprites?.[key]?.icon || `items/${key}.png`; }
+    function wornSprite(key) { if (!key) return null; const p = wornPath(key); if (!p) return null; const im = img(p); return im._bad ? null : im; }
     function charSprite(c) {
         const gk = ['armor', 'helmet', 'tool', 'weapon'].map(sl => gearKey(c, sl));
         const key = `${c.race}|${c.look.body}|${c.look.hair}|${c.look.shirt}|${c.look.color}|${gk.join('|')}`;
@@ -199,6 +202,49 @@ RR.gfx = (function () {
     }
 
     // ── Lane ─────────────────────────────────────────────────────────────────
+    // ── Sky: day/night cycle + Rift Weather overlay, shared by lanes ──────────
+    // Night darkens toward navy, dusk/dawn warm the edges. 0 = midday … 0.5 = midnight.
+    function dayPhase(s) { return ((s.time / D.DAY_LENGTH) + 0.15) % 1; }
+    function nightAmount(s) { const ph = dayPhase(s); return Math.max(0, -Math.cos(ph * Math.PI * 2)) ** 0.8; }
+    function drawSky(lane, s, chain, now) {
+        const x = lane.x, W = lane.cv.width, H = lane.cv.height;
+        const n = nightAmount(s), ph = dayPhase(s);
+        if (n > 0.02) { x.fillStyle = `rgba(14,18,48,${(0.34 * n).toFixed(3)})`; x.fillRect(0, 0, W, H); }
+        const dusk = Math.max(0, 1 - Math.abs(ph - 0.25) * 12) + Math.max(0, 1 - Math.abs(ph - 0.75) * 12);
+        if (dusk > 0.02) { x.fillStyle = `rgba(255,120,60,${(0.1 * dusk).toFixed(3)})`; x.fillRect(0, 0, W, H); }
+        const w = RR.state.weather(s, chain);
+        const fx = w.fx; if (!fx) return;
+        if (fx.tint) { x.fillStyle = fx.tint; x.fillRect(0, 0, W, H); }
+        if (fx.fog) for (let i = 0; i < 3; i++) {
+            const fy = H * (0.35 + 0.2 * i), off = ((now / (60 + i * 25)) % W);
+            const g = x.createLinearGradient(0, fy - 30, 0, fy + 30);
+            g.addColorStop(0, fx.fog + '0)'); g.addColorStop(0.5, fx.fog + (0.12 + 0.04 * Math.sin(now / 1500 + i)).toFixed(3) + ')'); g.addColorStop(1, fx.fog + '0)');
+            x.fillStyle = g; x.fillRect(-off, fy - 30, W * 2, 60);
+        }
+        if (fx.lightning) {
+            if (!lane.bolt && Math.random() < 0.002) lane.bolt = now;
+            if (lane.bolt) { const a = 1 - (now - lane.bolt) / 260; if (a <= 0) lane.bolt = null; else { x.fillStyle = `rgba(220,230,255,${(0.35 * a * (Math.random() < 0.5 ? 1 : 0.5)).toFixed(3)})`; x.fillRect(0, 0, W, H); } }
+        }
+        const kind = fx.particle; if (!kind) return;
+        lane.wx = lane.wx || [];
+        const want = kind === 'rain' ? 60 : 22;
+        if (lane.wx.length < want && Math.random() < (kind === 'rain' ? 0.9 : 0.25)) lane.wx.push({ x: Math.random() * (W / SC + 20), y: kind === 'rain' || kind === 'petal' ? -4 : Math.random() * LANE_H, t: now, life: kind === 'rain' ? 700 : 3000 + Math.random() * 2000, seed: Math.random() * 10 });
+        lane.wx = lane.wx.filter(pt => now - pt.t < pt.life);
+        for (const pt of lane.wx) {
+            const k = (now - pt.t) / pt.life, sec = (now - pt.t) / 1000;
+            if (kind === 'rain') { const px = pt.x - sec * 30, py = pt.y + sec * 110; x.fillStyle = 'rgba(170,190,255,0.45)'; x.fillRect(Math.round(px * SC), Math.round(py * SC), 1 * SC / 2 + 1, 3 * SC); continue; }
+            const a = Math.sin(k * Math.PI);
+            let px = pt.x + Math.sin(sec * 1.5 + pt.seed) * 3, py = pt.y, col;
+            if (kind === 'petal') { px -= sec * 6; py += sec * 9; col = ['255,170,200', '190,240,150'][Math.floor(pt.seed) % 2]; }
+            else if (kind === 'ember') { px += sec * 10; py -= sec * 5; col = '255,150,60'; }
+            else if (kind === 'gold') { py -= sec * 3; col = '255,220,110'; }
+            else if (kind === 'void') { py -= sec * 2; col = '170,110,255'; }
+            else { col = '160,210,255'; }
+            x.fillStyle = `rgba(${col},${(a * 0.8).toFixed(2)})`;
+            x.fillRect(Math.round(px * SC), Math.round(py * SC), SC, SC);
+        }
+    }
+
     class Lane {
         constructor(canvas, partyId) {
             this.cv = canvas; this.x = canvas.getContext('2d'); this.partyId = partyId;
@@ -359,6 +405,7 @@ RR.gfx = (function () {
                     }
                     case 'phase': A.stamp(this.state('e' + e.target), 'enrage', now, dur(A.R.enrageStompDurationMs)); this.shake = now + 400; this.screenFlash = { t: now, d: 300, color: 'rgba(255,60,40,' }; break;
                     case 'enemyAoe': { A.stamp(this.state('e' + e.src), 'cast', now, dur(360)); this.shake = now + 200; for (const kk in L.pos) if (kk[0] === 'm') this.impact[kk] = now + dur(220); break; }
+                    case 'bossIntro': this.anims.push({ kind: 'bossCard', t: now, d: Math.max(1600, dur(2800)), name: e.name, sub: e.sub, sprite: e.sprite, color: e.color }); break;
                     case 'instability': this.screenFlash = { t: now, d: 700, color: 'rgba(160,60,255,' }; break;
                     case 'chest': {
                         const loot = Object.entries(e.loot || {});
@@ -463,6 +510,14 @@ RR.gfx = (function () {
             // so a character further back appears behind a chest, portal or plant in front of it.
             const layer = props.slice();
             for (const [k, q] of Object.entries(L.pos)) layer.push({ foot: q.y + (q.big ? 32 : 16), actor: true, draw: () => this.drawActor(s, k, q, now, run) });
+            // pack animal plods along behind the company
+            const pack = RR.sim.beastsUnlocked(s) && RR.sim.beastOf(s, p, 'pack');
+            if (pack) {
+                const heroesX = Object.values(L.pos).filter(q => q.m && q.m.side === 'p').map(q => q.x);
+                const px = (heroesX.length ? Math.min(...heroesX) : L.anchor) - 18, py = 22;
+                const bob = run.phase === 'walk' ? Math.abs(Math.sin(this.phase * 0.5)) * 1.5 : 0;
+                layer.push({ foot: py + 16, draw: () => { draw(x, img('effects/shadow.png'), px, py + 2, { alpha: 0.4 }); draw(x, ent(pack.def.sprite), px, py - bob); } });
+            }
             layer.sort((a, b) => a.foot - b.foot || (a.actor ? 1 : 0) - (b.actor ? 1 : 0));
             for (const it of layer) it.draw();
 
@@ -474,6 +529,7 @@ RR.gfx = (function () {
                 const f = this.screenFlash, a = 1 - (now - f.t) / f.d;
                 if (a <= 0) this.screenFlash = null; else { x.fillStyle = f.color + (a * 0.35).toFixed(3) + ')'; x.fillRect(0, 0, this.cv.width, this.cv.height); }
             }
+            drawSky(this, s, realm.chain, now);
             if (run.phase === 'opportunity') { x.fillStyle = 'rgba(0,0,0,0.35)'; x.fillRect(0, 0, this.cv.width, this.cv.height); }
             x.restore();
             this.lastBarT = now;
@@ -600,6 +656,28 @@ RR.gfx = (function () {
                         x.fillStyle = '#ffe9a0'; x.fillText(a.text, (lx + 10) * SC, (ly + 7) * SC); x.globalAlpha = 1;
                         break;
                     }
+                    case 'bossCard': {
+                        // slides in, holds, fades: a dark band with the boss portrait, name and subtitle
+                        const W = this.cv.width, H = this.cv.height;
+                        const inK = Math.min(1, k / 0.12), outA = k > 0.8 ? 1 - (k - 0.8) / 0.2 : 1;
+                        const ease = 1 - Math.pow(1 - inK, 3);
+                        const bandH = Math.round(H * 0.42), by = Math.round(H * 0.29);
+                        x.save(); x.globalAlpha = outA;
+                        const g = x.createLinearGradient(0, 0, W, 0);
+                        g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(0.15, 'rgba(8,4,12,0.82)'); g.addColorStop(0.85, 'rgba(8,4,12,0.82)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+                        x.fillStyle = g; x.fillRect(0, by, W, bandH);
+                        x.fillStyle = a.color; x.fillRect(W * 0.1, by, W * 0.8 * ease, 2); x.fillRect(W * 0.9 - W * 0.8 * ease, by + bandH - 2, W * 0.8 * ease, 2);
+                        const cx = W / 2 + (1 - ease) * -W * 0.4;
+                        const im = ent(a.sprite), sz = Math.round(bandH * 0.9);
+                        if (ready(im)) { x.imageSmoothingEnabled = false; x.drawImage(im, cx - sz - 18, by + (bandH - sz) / 2, sz, sz); }
+                        x.textAlign = 'left'; x.lineWidth = 4; x.strokeStyle = '#000';
+                        x.font = `${Math.round(bandH * 0.32)}px 'Pixelify Sans', monospace`;
+                        x.strokeText(a.name, cx, by + bandH * 0.5); x.fillStyle = '#ffe9c0'; x.fillText(a.name, cx, by + bandH * 0.5);
+                        x.font = `${Math.round(bandH * 0.19)}px 'Pixelify Sans', monospace`;
+                        x.strokeText(a.sub, cx + 2, by + bandH * 0.78); x.fillStyle = a.color; x.fillText(a.sub, cx + 2, by + bandH * 0.78);
+                        x.restore();
+                        break;
+                    }
                     case 'banner': {
                         x.globalAlpha = Math.min(1, (1 - k) * 3);
                         x.font = `${a.small ? 16 : 22}px 'Pixelify Sans', monospace`; x.textAlign = 'center';
@@ -662,8 +740,9 @@ RR.gfx = (function () {
             for (let tx = 0; tx < this.W / TILE + 1; tx++) for (let ty = 0; ty < ROWS; ty++) draw(x, img(hash(tx * 17 + ty) > 0.8 ? 'terrain/dirt.png' : 'terrain/grass.png'), tx * TILE, ty * TILE);
             for (let tx = 0; tx < this.W / TILE + 1; tx++) { const h = hash(tx * 5 + 3); if (h < 0.3) draw(x, img(h < 0.12 ? 'resources/tree.png' : 'buildings/tall_grass.png'), tx * TILE, 0); }
             const cx = Math.floor(this.W / 2) - 8;
-            // night-ish vignette so the fire reads
-            x.fillStyle = 'rgba(10,10,30,0.25)'; x.fillRect(0, 0, this.cv.width, this.cv.height);
+            // camp sits under the same sky as the rift (camp chain = Frontier)
+            x.fillStyle = 'rgba(10,10,30,0.12)'; x.fillRect(0, 0, this.cv.width, this.cv.height);
+            drawSky(this, s, 'scouting', now);
             drawFlame(x, cx, 18, now, p.id);
             this.parts.campfire((cx + 8) * SC, 30 * SC, dt);
             const members = p.members.map(id => RR.sim.charById(s, id)).filter(Boolean);
@@ -718,6 +797,33 @@ RR.gfx = (function () {
         const dt = Math.min(0.1, (now - (camp.last || now)) / 1000); camp.last = now;
         if (!camp.parts) camp.parts = new A.Particles();
         for (let tx = 0; tx < W / 16 + 1; tx++) for (let ty = 0; ty < 4; ty++) draw(x, img(hash(tx * 11 + ty * 3) > 0.85 ? 'terrain/dirt.png' : 'terrain/grass.png'), tx * 16, ty * 16);
+        // camp sections: paths → floors → walls, each spanning its station's share of the camp
+        const keys = Object.keys(STATIONS), fl = s.campFloors || {};
+        keys.forEach((j, i) => {
+            const t = fl[j] || 0; if (!t) return;
+            const sec = D.CAMP_SECTIONS[j]; if (!sec) return;
+            const x0 = i ? (STATIONS[keys[i - 1]].x + STATIONS[j].x) / 2 * W + 8 : 0;
+            const x1 = i < keys.length - 1 ? (STATIONS[j].x + STATIONS[keys[i + 1]].x) / 2 * W + 8 : W - 26;
+            const t0 = Math.floor(x0 / 16), t1 = Math.ceil(x1 / 16);
+            x.save(); x.beginPath(); x.rect(x0 * SC, 0, (x1 - x0) * SC, 64 * SC); x.clip();
+            for (let tx = t0; tx < t1; tx++) {
+                if (t === 1) draw(x, img(sec.floors[0]), tx * 16, 44);
+                else { draw(x, img(sec.floors[t - 1]), tx * 16, 32); draw(x, img(sec.floors[t - 1]), tx * 16, 48); }
+                if (t >= 3) draw(x, img(sec.wall), tx * 16, 16);
+            }
+            x.restore();
+            if (t >= 2) { x.fillStyle = 'rgba(0,0,0,0.35)'; x.fillRect(Math.round(x0 * SC), 32 * SC, SC, 32 * SC); x.fillRect(Math.round(x1 * SC) - SC, 32 * SC, SC, 32 * SC); }
+            if (t >= 3) {
+                const mid = (x0 + x1) / 2;
+                if (j !== 'forage') draw(x, img('buildings/door_open.png'), mid - 8, 16);
+                (sec.props || []).forEach((pp, k) => {
+                    const px = k ? x1 - 18 : x0 + 2;
+                    if (pp.includes('torch')) { draw(x, img(pp), px, 16); glow(x, (px + 8) * SC, 20 * SC, 26, '255,170,70', 0.3 + 0.06 * Math.sin(now / 110 + k)); }
+                    else if (pp.includes('rug')) draw(x, img(pp), mid - 8, 46, { alpha: 0.9 });
+                    else draw(x, img(pp), px, 30);
+                });
+            }
+        });
         draw(x, img('buildings/rift_gate.png'), W - 22, 4);
         glow(x, (W - 14) * SC, 28 * SC, 60, '170,110,255', 0.22 + 0.1 * Math.sin(now / 300));
         draw(x, img('effects/portal.png'), W - 22, 20, { alpha: 0.6 + 0.3 * Math.sin(now / 300) });
@@ -762,5 +868,5 @@ RR.gfx = (function () {
         camp.parts.draw(x, now, 0);
     }
 
-    return { img, ready, charSprite, preload, Lane, renderCampScene, get SC() { return SC; } };
+    return { img, ready, nightAmount, charSprite, iconPath, wornPath, preload, Lane, renderCampScene, get SC() { return SC; } };
 })();

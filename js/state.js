@@ -22,7 +22,7 @@ RR.state = (function () {
 
     function newPersistent() {
         // Survives Rift Collapse.
-        return { riftShards: 0, lifetimeShards: 0, collapses: 0, upgrades: {}, bestiary: {}, mastery: {}, timeShards: 0, totalPlaySeconds: 0, bestCollapseValue: 0 };
+        return { riftShards: 0, lifetimeShards: 0, collapses: 0, upgrades: {}, bestiary: {}, mastery: {}, timeShards: 0, totalPlaySeconds: 0, bestCollapseValue: 0, beasts: {}, achievements: {}, life: { runs: 0, bosses: 0, kills: 0, gold: 0, opps: 0 } };
     }
 
     function newRun(persist) {
@@ -73,21 +73,46 @@ RR.state = (function () {
     }
 
     // ── Items ────────────────────────────────────────────────────────────────
-    function makeItem(s, key, ench = 0) {
+    // affixTier 0 = no affixes (starting kit); otherwise 1–4 (realm act or recipe tier).
+    function makeItem(s, key, ench = 0, affixTier = 0) {
         const uid = s.nextItemId++;
         s.items[uid] = { uid, key, ench, new: true };
+        if (affixTier) s.items[uid].affixes = rollGearAffixes(key, affixTier);
         return uid;
+    }
+    function rollAffixLine(tier, exclude = []) {
+        const pool = Object.entries(D.GEAR_AFFIXES).filter(([k]) => !exclude.includes(k)).map(([k, a]) => ({ k, weight: a.weight }));
+        const k = U.weighted(pool).k, a = D.GEAR_AFFIXES[k];
+        const v = Math.max(a.min || 1, Math.round(a.base * tier * U.rand(0.6, 1.25) * 10) / 10);
+        return { stat: k, v: a.min ? Math.round(v) : v, tier };
+    }
+    function rollGearAffixes(key, tier) {
+        const rar = RR.content.items[key]?.rarity || 'common';
+        const n = U.randInt(...D.AFFIX_COUNT[rar]);
+        const out = [];
+        for (let i = 0; i < n; i++) out.push(rollAffixLine(tier, out.map(a => a.stat)));
+        return out;
     }
     function equippedSet(s) { const set = new Set(); for (const c of s.roster) for (const sl in c.gear) if (c.gear[sl] != null) set.add(c.gear[sl]); return set; }
     function stash(s) { const eq = equippedSet(s); return Object.values(s.items).filter(i => !eq.has(i.uid)); }
     function ownerOf(s, uid) { return s.roster.find(c => Object.values(c.gear).includes(uid)) || null; }
 
+    function randomName(s, race, taken = []) {
+        const r = RACES[race], used = new Set([...s.roster.map(c => c.name), ...taken]);
+        let name = U.pick(r.names);
+        for (let i = 0; i < 12 && used.has(name); i++) name = U.pick(r.names);
+        return name;
+    }
+    function rollTrait() { return U.weighted(Object.entries(D.TRAITS).map(([k, t]) => ({ k, weight: t.weight }))).k; }
+    // One pre-rolled applicant per class at the Tavern.
+    function rollApplicants(s) {
+        s.applicants = {};
+        for (const job of RR.cls.T1) { const race = U.pick(Object.keys(RACES)); s.applicants[job] = { race, name: randomName(s, race, Object.values(s.applicants).map(a => a.name)), trait: rollTrait(), look: { body: U.randInt(1, RACES[race].bodies), hair: U.randInt(1, 26), shirt: U.randInt(1, 5), color: U.pick(SHIRT_COLORS) } }; }
+    }
     function makeCharacter(s, job, race) {
         race = race || U.pick(Object.keys(RACES));
         const r = RACES[race];
-        const used = new Set(s.roster.map(c => c.name));
-        let name = U.pick(r.names);
-        for (let i = 0; i < 12 && used.has(name); i++) name = U.pick(r.names);
+        const name = randomName(s, race);
         const c = {
             id: s.nextCharId++, name, race, job, origin: null,
             look: { body: U.randInt(1, r.bodies), hair: U.randInt(1, 26), shirt: U.randInt(1, 5), color: U.pick(SHIRT_COLORS) },
@@ -113,18 +138,27 @@ RR.state = (function () {
         for (const k in s.persist.bestiary) { const n = s.persist.bestiary[k]; if (n >= 10) b += 0.01; if (n >= 100) b += 0.02; if (n >= 1000) b += 0.03; }
         return b;
     }
+    // Active Rift Weather, or {} ; chain-limited effects only count where they apply.
+    function weather(s, chain) {
+        const w = s.weather && D.WEATHER[s.weather.key];
+        if (!w) return {};
+        if (chain !== undefined && w.chains && !w.chains.includes(chain)) return {};
+        return w;
+    }
     function mods(s) {
+        const w = weather(s);
+        const g = w.chains ? {} : w;        // global parts only
         return {
-            loot: (1 + 0.05 * bld(s, 'vault')) * (1 + 0.2 * up(s, 'c_loot')) * (1 + bestiaryLootBonus(s)) * (buffActive(s, 'frenzy') ? 3 : 1),
-            gold: 1 + 0.04 * bld(s, 'trading_post'),
+            loot: (1 + 0.01 * Object.keys(s.persist.achievements || {}).length) * (buffActive(s, 'scouts') ? 1.3 : 1) * (1 + 0.05 * bld(s, 'vault')) * (1 + 0.2 * up(s, 'c_loot')) * (1 + bestiaryLootBonus(s)) * (buffActive(s, 'frenzy') ? 3 : 1),
+            gold: (1 + 0.04 * bld(s, 'trading_post')) * (g.gold || 1),
             sell: 1 + 0.05 * bld(s, 'trading_post'),
-            dmg: 1 + 0.15 * up(s, 'c_strength'),
+            dmg: (1 + 0.15 * up(s, 'c_strength')) * (g.dmg || 1),
             mat: 1 + 0.02 * bld(s, 'library') + 0.03 * bld(s, 'mana_well'),
-            manaRegen: 1 + 0.08 * bld(s, 'mana_well'),
-            xp: (1 + 0.06 * bld(s, 'training_yard')) * (proj(s, 'p_veteran_drills') ? 1.3 : 1),
+            manaRegen: (1 + 0.08 * bld(s, 'mana_well')) * (g.mana || 1),
+            xp: (1 + 0.06 * bld(s, 'training_yard')) * (proj(s, 'p_veteran_drills') ? 1.3 : 1) * (buffActive(s, 'drill') ? 1.5 : 1) * (g.xp || 1),
             stamina: (1 + 0.12 * bld(s, 'bunkhouse')) * (1 + 0.25 * up(s, 'c_stamina')),
-            walk: Math.pow(0.96, bld(s, 'gathering_circle')) * (1 - 0.1 * up(s, 'c_feet')) * (buffActive(s, 'haste') ? 0.5 : 1),
-            forage: 1 + 0.1 * bld(s, 'herb_garden'),
+            walk: Math.pow(0.96, bld(s, 'gathering_circle')) * (1 - 0.1 * up(s, 'c_feet')) * (buffActive(s, 'haste') ? 0.5 : 1) * (buffActive(s, 'teamster') ? 0.7 : 1) * (g.walk || 1),
+            forage: (1 + 0.1 * bld(s, 'herb_garden')) * (w.forage || 1),
             smith: 1 + 0.1 * bld(s, 'forge'),
             brew: 1 + 0.1 * bld(s, 'alchemy_lab'),
             study: 1 + 0.1 * bld(s, 'library'),
@@ -146,7 +180,7 @@ RR.state = (function () {
         if (extra) for (const k in extra) mods2[k] = (mods2[k] || 0) + extra[k];
         const st = K.stats(c, s.items, mods2);
         st.mat *= mods(s).mat;
-        st.lootFind = 0.005 * (skillLevel(c, 'forage') - 1);
+        st.lootFind = 0.005 * (skillLevel(c, 'forage') - 1) + (st.lootPct || 0) / 100;
         return st;
     }
 
@@ -181,6 +215,7 @@ RR.state = (function () {
         const base = newRun(Object.assign(newPersistent(), obj.persist || {}));
         const s = Object.assign(base, obj);
         s.persist = Object.assign(newPersistent(), obj.persist || {});
+        s.persist.life = Object.assign(newPersistent().life, s.persist.life || {});
         s.resources = Object.assign(emptyResources(), obj.resources || {});
         s.stats = Object.assign(base.stats, obj.stats || {});
         for (const p of s.parties) {
@@ -196,8 +231,8 @@ RR.state = (function () {
     function wipeSave() { localStorage.removeItem(SAVE_KEY); }
 
     return {
-        SAVE_KEY, STAMINA_MAX, RACES, SLOTS, newGame, newRun, newPersistent, makeCharacter, makeParty, makeItem, stash, ownerOf, equippedSet,
-        mods, rosterCap, partyCap, maxParties, relicSlots, shardCap, recruitCost, level, skillLevel, charStats, addLog,
-        save, load, exportSave, importSave, wipeSave, bld, up, proj, buffActive, current: null,
+        SAVE_KEY, STAMINA_MAX, RACES, SLOTS, rollApplicants, rollTrait, newGame, newRun, newPersistent, makeCharacter, makeParty, makeItem, rollGearAffixes, rollAffixLine, stash, ownerOf, equippedSet,
+        mods, weather, rosterCap, partyCap, maxParties, relicSlots, shardCap, recruitCost, level, skillLevel, charStats, addLog,
+        serialize, save, load, exportSave, importSave, wipeSave, bld, up, proj, buffActive, current: null,
     };
 })();
