@@ -407,16 +407,16 @@ RR.data = (function () {
     // ── Beasts (unlocked after the first Rift Collapse; kept through collapses) ──
     // Each company has one pack-animal slot and one war-beast slot.
     const BEASTS = {
-        pack_ox:      { kind: 'pack', name: 'Pack Ox', sprite: 'cow', cost: { gold: 2500, hides: 60, berries: 80 }, carry: 1, loot: 0.05, desc: '+1 potion carry, +5% loot.' },
+        pack_ox:      { kind: 'pack', name: 'Pack Ox', sprite: 'cow', cost: { gold: 2500, leather: 30, berries: 80 }, carry: 1, loot: 0.05, desc: '+1 potion carry, +5% loot.' },
         pack_stag:    { kind: 'pack', name: 'Pack Stag', sprite: 'deer', cost: { gold: 7000, leather: 40, moonbloom: 60 }, carry: 1, loot: 0.08, walk: 0.06, desc: '+1 potion carry, +8% loot, +6% walking speed.' },
         woolly_packer:{ kind: 'pack', name: 'Woolly Packer', sprite: 'sheep', cost: { gold: 15000, leather: 80, runite: 20 }, carry: 2, loot: 0.06, desc: '+2 potion carry, +6% loot.' },
-        war_hound:    { kind: 'war', name: 'War Hound', sprite: 'enemy_war_hound', job: 'wolf', cost: { gold: 3000, hides: 50, iron: 15 }, mult: 1, desc: 'A fast biter that fights beside the company.' },
+        war_hound:    { kind: 'war', name: 'War Hound', sprite: 'wolf', job: 'wolf', cost: { gold: 3000, leather: 25, iron: 15 }, mult: 1, desc: 'A fast biter that fights beside the company.' },
         dire_wolf:    { kind: 'war', name: 'Dire Wolf', sprite: 'enemy_dire_wolf', job: 'wolf', cost: { gold: 9000, leather: 50, iron: 40 }, mult: 1.45, desc: 'Bigger, hungrier, harder to put down.' },
         thornboar:    { kind: 'war', name: 'Thornboar', sprite: 'enemy_thornboar', job: 'boar', cost: { gold: 16000, leather: 60, runite: 25 }, mult: 1.6, desc: 'A charging tank with a thick hide.' },
     };
     const BEAST_MAX_LEVEL = 10;
     // Pack: +1% loot per level, +1 carry at Lv 5 and 10. War: +12% stats per level.
-    function beastTrainCost(b, lv) { const g = b.cost.gold; return { gold: Math.round(g * 0.4 * Math.pow(1.45, lv - 1)), berries: 20 * lv, hides: 10 * lv }; }
+    function beastTrainCost(b, lv) { const g = b.cost.gold; return { gold: Math.round(g * 0.4 * Math.pow(1.45, lv - 1)), berries: 20 * lv, leather: 5 * lv }; }
 
     // ── Achievements (permanent; each one gives +1% loot forever) ───────────
     // L = lifetime counters in persist.life (kept through collapses).
