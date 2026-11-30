@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Riftrunners</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#171512">
+<link rel="icon" href="icons/favicon.ico" sizes="any">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="splash-overlay">
+    <div id="splash-bg"></div>
+    <div id="splash-vignette"></div>
+    <img id="splash-image" src="icons/splash.gif" alt="" draggable="false">
+    <div id="splash-studio">berry branch games</div>
+</div>
+<header id="mobilebar">
+    <button id="menu-btn" aria-label="Resources">☰</button>
+    <img src="assets/effects/portal.png" class="px" alt="" style="width:24px;height:24px">
+    <span id="mb-stats"></span>
+</header>
+<div id="sidebar-scrim"></div>
+<div id="app">
+    <aside id="sidebar">
+        <div class="brand">
+            <img src="assets/effects/portal.png" class="px" alt="">
+            <div><div class="title">Riftrunners</div></div>
+        </div>
+        <div id="time-panel" class="panel"></div>
+        <div id="buffs"></div>
+        <div id="resources" class="panel"></div>
+        <div id="eventlog" class="panel"></div>
+    </aside>
+    <main>
+        <nav id="tabs"></nav>
+        <section id="view"></section>
+    </main>
+</div>
+<div id="toasts"></div>
+<div id="modal" class="hidden"></div>
+<div id="tooltip" class="hidden"></div>
+<script>
+// Load scripts with a cache-buster so the browser never mixes an old cached file with new ones.
+(function () {
+    const v = Date.now();
+    const files = ['js/util.js', 'js/content.js', 'js/data.js', 'js/classes.js', 'js/state.js', 'js/combat.js', 'js/sim.js', 'js/sound.js', 'js/bars.js', 'js/anim.js', 'js/render.js', 'js/ui.js', 'js/splash.js', 'js/main.js'];
+    document.querySelector('link[rel=stylesheet]').href = 'css/style.css?v=' + v;
+    for (const f of files) { const el = document.createElement('script'); el.src = f + '?v=' + v; el.async = false; document.body.appendChild(el); }
+})();
+</script>
+</body>
+</html>
