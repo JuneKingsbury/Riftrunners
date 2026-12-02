@@ -742,6 +742,12 @@ RR.sim = (function () {
         return S.bld(s, u) > 0;
     }
 
+    // Stamina recovered per second at camp doing `job` (defaults to the adventurer's current job).
+    function staminaRegen(s, c, job = c.work) {
+        if (!jobUnlocked(s, job)) job = 'rest';
+        const ft = (s.campFloors || {})[job] || 0;
+        return STAMINA_REGEN * S.mods(s).stamina * (job === 'rest' ? 2 * (1 + 0.08 * ft) : 1) * (trait(c).regen || 1);
+    }
     function updateCamp(s, dt) {
         const m = S.mods(s);
         let resting = 0;
@@ -751,8 +757,7 @@ RR.sim = (function () {
             let job = c.work;
             if (!jobUnlocked(s, job)) job = 'rest';
             const ft = (s.campFloors || {})[job] || 0;
-            const regen = STAMINA_REGEN * m.stamina * (job === 'rest' ? 2 * (1 + 0.08 * ft) : 1) * (trait(c).regen || 1) * dt;
-            c.stamina = Math.min(S.STAMINA_MAX, c.stamina + regen);
+            c.stamina = Math.min(S.STAMINA_MAX, c.stamina + staminaRegen(s, c, job) * dt);
             if (job === 'rest') continue;
             const L = S.skillLevel(c, job);
             const speed = (K.RACE_BONUS[c.race]?.jobMult || 1) * (1 + 0.03 * (L - 1)) * (trait(c).job || 1) * (1 + 0.05 * ft);
@@ -958,20 +963,24 @@ RR.sim = (function () {
             s.roster[0] = c;
             const p = s.parties[0]; if (p.run) { p.run = null; p.status = 'resting'; }
         },
-        recruit(s, job) {
+        // Hire Tavern applicant #idx. They join the first company with an open slot.
+        recruit(s, idx) {
             if (s.roster.length >= S.rosterCap(s)) return 'Roster full: build more Tavern levels.';
+            if (!Array.isArray(s.applicants)) S.rollApplicants(s);
+            const ap = s.applicants[idx]; if (!ap) return 'That applicant has left.';
             const cost = discounted(s, S.recruitCost(s));
             if (!canAfford(s, cost)) return 'Not enough gold.';
             pay(s, cost);
-            if (!s.applicants) S.rollApplicants(s);
-            const ap = s.applicants[job];
-            const c = S.makeCharacter(s, job, ap?.race);
-            if (ap) { c.name = ap.name; c.trait = ap.trait; c.look = ap.look; }
+            const c = S.makeCharacter(s, ap.job, ap.race);
+            c.name = ap.name; c.trait = ap.trait; c.look = ap.look;
             c.work = jobUnlocked(s, 'forage') ? 'forage' : 'rest';
             s.roster.push(c);
-            s.applicants[job] = (() => { const t = { roster: s.roster }; S.rollApplicants(t); return t.applicants[job]; })();   // a new face for that class
-            S.addLog(s, `${c.name} the ${c.trait ? D.TRAITS[c.trait].name + ' ' : ''}${U.titleCase(c.race)} ${K.className(job)} joins the camp.`, 'story');
-            return null;
+            const others = s.applicants.filter((_, i) => i !== idx);
+            s.applicants[idx] = S.rollApplicant(s, others.map(a => a.job), others.map(a => a.name));   // a new face takes the empty seat
+            const p = s.parties.find(q => q.members.length < S.partyCap(s));
+            if (p) p.members.push(c.id);
+            S.addLog(s, `${c.name} the ${c.trait ? D.TRAITS[c.trait].name + ' ' : ''}${U.titleCase(c.race)} ${K.className(ap.job)} joins the camp${p ? ` and ${p.name}` : ''}.`, 'story');
+            return { char: c, party: p || null };
         },
         setTactic(s, cid, i, field, value) {
             const c = charById(s, cid); if (!c || !S.proj(s, 'p_battle_plans')) return;
@@ -1166,12 +1175,7 @@ RR.sim = (function () {
             if (K.level(c) > before) onLevelUp(s, c, before);
             return `${c.name} studies the tome (+${U.fmt(gain)} XP).`;
         },
-        learn(s, cid, key) { const c = charById(s, cid); if (!c) return; const b = K.learnBlocker(c, key); if (b) return b; K.learn(c, key); return null; },
-        upgrade(s, cid, key) { const c = charById(s, cid); if (!c) return; if (!K.canUpgrade(c, key)) return 'Not enough SP.'; K.upgrade(c, key); return null; },
         promote(s, cid, to) { const c = charById(s, cid); if (!c) return; if (!K.promote(c, to)) return 'Cannot promote yet.'; S.addLog(s, `${c.name} promotes to ${K.className(to)}!`, 'story'); K.autoSpend(c); return null; },
-        setLoadout(s, cid, slot, key) { const c = charById(s, cid); if (!c) return; if (key && (!c.learned.includes(key) || K.slotOf(key) !== slot)) return; c.loadout[slot] = key || null; },
-        setBuild(s, cid, job, key) { const c = charById(s, cid); if (!c) return; c.builds[job] = key; K.autoSpend(c); },
-        toggleAutoSpend(s, cid) { const c = charById(s, cid); if (!c) return; c.autoSpend = !c.autoSpend; if (c.autoSpend) K.autoSpend(c); },
         setAutoPromote(s, cid, to) { const c = charById(s, cid); if (c) { c.autoPromote = to || null; if (to && K.canPromote(c)) act.promote(s, cid, to); } },
         assign(s, charId, partyId) {
             const c = charById(s, charId); if (!c) return;
@@ -1254,7 +1258,8 @@ RR.sim = (function () {
     // Cookie Clicker style: you only gain shards for beating your best-ever collapse value.
     function collapseGain(s) { return Math.max(0, collapseValue(s) - (s.persist.bestCollapseValue || 0)); }
 
-    function collapse(s) {
+    // keepIds: adventurers chosen to survive (up to the new run's roster cap). Defaults to the first ones.
+    function collapse(s, keepIds = null) {
         const gain = collapseGain(s);
         const P = s.persist;
         P.riftShards += gain; P.lifetimeShards += gain; P.collapses++;
@@ -1263,9 +1268,10 @@ RR.sim = (function () {
         const keepAuto = S.up(s, 'c_automation') > 0;
         const ns = S.newRun(P);
         ns.settings = s.settings;
-        // The first adventurers (up to the base roster cap) stay, back in their Tier 1 class.
+        // The chosen adventurers (up to the base roster cap) stay, back in their Tier 1 class.
         ns.nextCharId = s.nextCharId;
-        for (const old of s.roster.slice(0, S.rosterCap(ns))) {
+        const chosen = keepIds ? s.roster.filter(c => keepIds.includes(c.id)) : [];
+        for (const old of (chosen.length ? chosen : s.roster).slice(0, S.rosterCap(ns))) {
             const c = S.makeCharacter(ns, old.origin || old.job, old.race);
             Object.assign(c, { id: old.id, name: old.name, look: old.look, xp: old.xp * keep, trait: old.trait });
             K.autoSpend(c);
@@ -1296,6 +1302,6 @@ RR.sim = (function () {
     return {
         NODE_GAP, ROUND, OPP_TIMER, step, act, setFx, canStart, runCost, realmStats, mastery, masteryNeed, charById, partyOf, isAway, invMap,
         jobUnlocked, canAfford, runOf, incomeRate, collapse, collapseGain, collapseValue, collapseBreakdown, buyCollapseUpgrade, addRes, pickBrew, oppDef, relicInfo,
-        forecast, checkChance, beastsUnlocked, beastOf, packBonus, recipeBlocker, craftCost, enchantCostFor, salvageValue, rerollCostFor, buyPrice, contractCost, affixTierOf, bestSmith, discount, lootMultFor,
+        forecast, staminaRegen, checkChance, beastsUnlocked, beastOf, packBonus, recipeBlocker, craftCost, enchantCostFor, salvageValue, rerollCostFor, buyPrice, contractCost, affixTierOf, bestSmith, discount, lootMultFor,
     };
 })();

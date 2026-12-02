@@ -9,6 +9,7 @@ http://localhost:8000.
 | File | What it holds |
 |---|---|
 | `js/data.js` | All tuning data: realms, enemies and bosses (ported from Rifthold), roles, abilities, gear, buildings, projects, opportunities, glints, collapse tree, plus the expansion tables (gear affixes, traits, contracts, weather, beasts, camp sections, achievements) |
+| `js/lore.js` | Codex realm descriptions: each realm's Story text from Rifthold (`locale/en.json`, `story_milestone.realm_*`), plus the post-boss epilogue |
 | `js/itemsprites.js` | Fallback icon/worn sprites for items without their own art (borrowed from a similar item of the same slot and type) |
 | `js/state.js` | State shape, derived character stats, global multipliers (`mods`), save/load |
 | `js/sim.js` | Headless simulation: expedition state machine, combat, camp jobs, projects, glints, collapse, player actions |
@@ -37,7 +38,7 @@ http://localhost:8000.
 
 ## Riftbreakers port (Dec 2026)
 `scripts/import-content.mjs` generates `js/content.js` from Riftbreakers (classes, 249 abilities, enemy jobs, realm encounters/looks/events, 34 relics, 10 elite affixes, 241 items, tile materials) and Rifthold (realm chains, loot, multi-phase bosses). Re-run it after changing either game.
-- **Classes** (`js/classes.js`): 10 Tier 1 classes promote at Lv 15 into two Tier 2 classes. Skill points come at 1 per 2 levels and are spent on the learnable trees (ranks I–III, using Riftbreakers' rank rules). Auto-spend follows the class's builds. Each character has one reaction, one support and one movement slot. Stats are Riftbreakers' base stats plus idle growth per level (+7% HP, +6% ATK/MAT, +5% DEF/MDF).
+- **Classes** (`js/classes.js`): 10 Tier 1 classes promote at Lv 15 into two Tier 2 classes. Skill points come at 1 per 2 levels and are spent on the learnable trees (ranks I–III, using Riftbreakers' rank rules). Skill points are always spent automatically along each class's first (default) build; there is no build or skill choice, only the promotion. Each character has one reaction, one support and one movement slot, filled automatically. Stats are Riftbreakers' base stats plus idle growth per level (+7% HP, +6% ATK/MAT, +5% DEF/MDF).
 - **Combat** (`js/combat.js`): a gauge-based auto battle that interprets Riftbreakers' ability fields directly. It covers statuses, reactions/triggers, supports, summons, corpses, charge times, splash and reflect. Rows replace the grid: "adjacent" means same-row neighbours, aoe 1 is the target plus its neighbours, aoe 2 is everyone. Movement skills fire their effect at the start of each fight.
 - **Realms**: all 22 Rifthold realms across 8 chains, each chain gated by the previous chain's boss. Enemy rosters come from Riftbreakers' realm encounters (normal/elite/boss) with named per-enemy sprites (`assets/entities/enemy_*.png`). Bosses use Rifthold's multi-phase sprites plus Riftbreakers boss adds. Lanes use the Riftbreakers realm `look` (weighted material mixes with tints).
 - **Items**: instances with enchant levels from +0 to +10. Commons and uncommons can be crafted (4 tiers by item power); rares and legendaries only drop. Salvage returns materials, and items can grant skills.

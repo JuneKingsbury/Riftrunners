@@ -18,7 +18,9 @@ function botTick() {
     for (const k in s.projects) if (s.projects[k] === 'available' && M.canAfford(s, D.PROJECTS[k].cost)) { M.act.buyProject(s, k); note(`project ${k}`); }
     if (s.roster.length < S.rosterCap(s) && S.proj(s, 'p_tavern_sign') && M.canAfford(s, S.recruitCost(s))) {
         const job = PLAN[s.roster.length - 1] || 'spellblade';
-        M.act.recruit(s, job); note(`recruit #${s.roster.length} ${job}`);
+        if (!Array.isArray(s.applicants)) S.rollApplicants(s);
+        const i = Math.max(0, s.applicants.findIndex(a => a.job === job));
+        M.act.recruit(s, i); note(`recruit #${s.roster.length} ${s.roster[s.roster.length - 1].job}`);
     }
     if (s.roster.length >= S.rosterCap(s) && S.proj(s, 'p_tavern_sign') && M.canAfford(s, M.act.buildingCost(s, 'tavern'))) { M.act.buyBuilding(s, 'tavern'); }
     const saving = Object.keys(s.projects).some(k => s.projects[k] === 'available' && (D.PROJECTS[k].cost.gold || 0) < Math.max(200, M.incomeRate(s) * 240));

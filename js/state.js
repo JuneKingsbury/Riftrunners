@@ -104,10 +104,16 @@ RR.state = (function () {
         return name;
     }
     function rollTrait() { return U.weighted(Object.entries(D.TRAITS).map(([k, t]) => ({ k, weight: t.weight }))).k; }
-    // One pre-rolled applicant per class at the Tavern.
+    // The Tavern's four applicants: random race, class (no repeats) and trait.
+    const APPLICANT_COUNT = 4;
+    function rollApplicant(s, takenJobs = [], takenNames = []) {
+        const race = U.pick(Object.keys(RACES));
+        const jobs = RR.cls.T1.filter(j => !takenJobs.includes(j));
+        return { job: U.pick(jobs.length ? jobs : RR.cls.T1), race, name: randomName(s, race, takenNames), trait: rollTrait(), look: { body: U.randInt(1, RACES[race].bodies), hair: U.randInt(1, 26), shirt: U.randInt(1, 5), color: U.pick(SHIRT_COLORS) } };
+    }
     function rollApplicants(s) {
-        s.applicants = {};
-        for (const job of RR.cls.T1) { const race = U.pick(Object.keys(RACES)); s.applicants[job] = { race, name: randomName(s, race, Object.values(s.applicants).map(a => a.name)), trait: rollTrait(), look: { body: U.randInt(1, RACES[race].bodies), hair: U.randInt(1, 26), shirt: U.randInt(1, 5), color: U.pick(SHIRT_COLORS) } }; }
+        s.applicants = [];
+        for (let i = 0; i < APPLICANT_COUNT; i++) s.applicants.push(rollApplicant(s, s.applicants.map(a => a.job), s.applicants.map(a => a.name)));
     }
     function makeCharacter(s, job, race) {
         race = race || U.pick(Object.keys(RACES));
@@ -116,7 +122,7 @@ RR.state = (function () {
         const c = {
             id: s.nextCharId++, name, race, job, origin: null,
             look: { body: U.randInt(1, r.bodies), hair: U.randInt(1, 26), shirt: U.randInt(1, 5), color: U.pick(SHIRT_COLORS) },
-            xp: 0, learned: [], ranks: {}, loadout: {}, autoSpend: true, builds: {}, autoPromote: null, bonus: {},
+            xp: 0, learned: [], ranks: {}, loadout: {}, autoPromote: null, bonus: {},
             skills: { forage: 0, smith: 0, alchemy: 0, study: 0 }, work: 'rest', stamina: STAMINA_MAX,
             gear: { weapon: null, armor: null, helmet: null, tool: null, boots: null, trinket: null },
             row: K.FRONT.has(job) ? 'front' : 'back',
@@ -224,6 +230,8 @@ RR.state = (function () {
             if (p.run) { p.run = null; p.status = 'resting'; }
         }
         s.opportunities = [];
+        // Skill builds are no longer a choice: spend any banked SP along the default build.
+        for (const c of s.roster) { delete c.autoSpend; delete c.builds; RR.cls.autoSpend(c); RR.cls.autoLoadout(c); }
         return s;
     }
     function exportSave(s) { return btoa(unescape(encodeURIComponent(serialize(s)))); }
@@ -231,7 +239,7 @@ RR.state = (function () {
     function wipeSave() { localStorage.removeItem(SAVE_KEY); }
 
     return {
-        SAVE_KEY, STAMINA_MAX, RACES, SLOTS, rollApplicants, rollTrait, newGame, newRun, newPersistent, makeCharacter, makeParty, makeItem, rollGearAffixes, rollAffixLine, stash, ownerOf, equippedSet,
+        SAVE_KEY, STAMINA_MAX, RACES, SLOTS, APPLICANT_COUNT, rollApplicant, rollApplicants, rollTrait, newGame, newRun, newPersistent, makeCharacter, makeParty, makeItem, rollGearAffixes, rollAffixLine, stash, ownerOf, equippedSet,
         mods, weather, rosterCap, partyCap, maxParties, relicSlots, shardCap, recruitCost, level, skillLevel, charStats, addLog,
         serialize, save, load, exportSave, importSave, wipeSave, bld, up, proj, buffActive, current: null,
     };

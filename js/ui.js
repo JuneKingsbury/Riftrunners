@@ -71,7 +71,7 @@ RR.ui = (function () {
         if (a.chargeTime) bits.push('charges before casting');
         if (a.chance != null && slot === 'reaction') bits.push(`${Math.round(a.chance * 100)}% chance`);
         if (bits.length) t += '\n' + bits.join(' · ');
-                if (c && K.upgradeable(base) && r < K.MAX_RANK) t += `\nRank ${['', 'I', 'II', 'III'][r + 1]}: +20% power, −15% MP${r + 1 === 3 ? ', +1 status turn' : ''} (${r} SP).`;
+                if (c && K.upgradeable(base) && r < K.MAX_RANK) t += `\nRank ${['', 'I', 'II', 'III'][r + 1]}: +20% power, −15% MP${r + 1 === 3 ? ', +1 status turn' : ''}.`;
         return t;
     }
     function tierTip(realmKey, tier) {
@@ -83,7 +83,7 @@ RR.ui = (function () {
         const ms = s.persist.mastery[k] || { level: 1 };
         const loot = [...new Set(R.loot.map(l => resName(l.resource)))].join(', ');
         const foes = R.fights ? [...new Set(R.fights.normal.flatMap(f => f.roster.map(e => e.name)))].slice(0, 6).join(', ') : '';
-        return `${R.name}${R.rbName && R.rbName !== R.name ? ' (' + R.rbName + ')' : ''}: ${D.CHAINS[R.chain].name} chain, difficulty ${R.difficulty}\n${R.blurb || ''}\n${R.nodes} encounters · foes: ${foes}${R.boss ? `\nBoss: ${R.boss.name} (${R.boss.phases.length} phases)` : ''}\nLoot: ${loot}\nMastery Lv ${ms.level}: +${ms.level - 1}% loot, +${((ms.level - 1) * 0.5).toFixed(1)}% walk speed.\nEach run costs ${M.runCost(R, 1)}+ stamina.`;
+        return `${R.name}${R.rbName && R.rbName.replace(/^The /, '') !== R.name ? ' (' + R.rbName + ')' : ''}: ${D.CHAINS[R.chain].name} chain, difficulty ${R.difficulty}\n${R.blurb || ''}\n${R.nodes} encounters · foes: ${foes}${R.boss ? `\nBoss: ${R.boss.name} (${R.boss.phases.length} phases)` : ''}\nLoot: ${loot}\nMastery Lv ${ms.level}: +${ms.level - 1}% loot, +${((ms.level - 1) * 0.5).toFixed(1)}% walk speed.\nEach run costs ${M.runCost(R, 1)}+ stamina.`;
     }
     const NODE_TIP = {
         combat: 'Combat: a pack of realm enemies. Kills drop gold and sometimes materials.',
@@ -102,6 +102,24 @@ RR.ui = (function () {
         t += `Stamina ${Math.floor(c.stamina)}/${S.STAMINA_MAX}\nSkills: ${K.actions(c).map(a => K.ability(a)?.name).join(', ') || 'Attack only'}`;
         const lo = c.loadout || {};
         t += `\nReaction: ${lo.reaction ? K.ability(lo.reaction).name : '—'} · Support: ${lo.support ? K.ability(lo.support).name : '—'}`;
+        return t;
+    }
+    // Stamina bar tooltip: what the number means, what the next run costs, how fast it refills.
+    function staminaTip(c) {
+        const s = st(), now = Math.floor(c.stamina), max = S.STAMINA_MAX;
+        const p = M.partyOf(s, c.id), away = M.isAway(s, c), tr = c.trait && D.TRAITS[c.trait];
+        const mult = tr?.staminaCost || 1;
+        const perMin = job => M.staminaRegen(s, c, job) * 60;
+        const fullIn = rate => rate > 0 && now < max ? U.fmtTime(Math.ceil((max - c.stamina) / rate * 60)) : null;
+        const job = M.jobUnlocked(s, c.work) ? c.work : 'rest';
+        let t = `Stamina ${now}/${max}\nEvery expedition costs stamina from each member when it sets out: 10 + 1.5 × realm difficulty + 1.5 × tier. A company waits at camp until every member can pay.`;
+        if (p?.realm) { const cost = Math.round(M.runCost(D.REALMS[p.realm], p.tier) * mult); t += `\nNext ${D.REALMS[p.realm].name} T${p.tier} run: ${cost} stamina${now >= cost ? ` (${Math.floor(c.stamina / cost)} run${Math.floor(c.stamina / cost) === 1 ? '' : 's'} in the tank)` : ' (not enough yet)'}.`; }
+        t += `\n\nStamina only recovers at camp, never during a run.`;
+        if (job === 'rest') t += `\nResting: +${perMin('rest').toFixed(1)} per minute${fullIn(perMin('rest')) ? `, full in ${fullIn(perMin('rest'))}` : ''}.`;
+        else t += `\n${D.JOBS[job].name}: +${perMin(job).toFixed(1)} per minute${fullIn(perMin(job)) ? `, full in ${fullIn(perMin(job))}` : ''}.\nResting instead: +${perMin('rest').toFixed(1)} per minute (twice as fast).`;
+        if (away) t += `\n${c.name} is on an expedition, so recovery starts when they get back.`;
+        t += `\nFaster with Bunkhouse levels, Bunks camp works (resting) and the Deep Reserves collapse upgrade.`;
+        if (tr && (tr.staminaCost || tr.regen)) t += `\n${tr.name}: ${tr.desc}`;
         return t;
     }
     function buildingNow(k, lv) {
@@ -145,13 +163,23 @@ RR.ui = (function () {
         const t = document.createElement('div'); t.className = 'toast ' + cls; t.textContent = text;
         $('#toasts').appendChild(t); setTimeout(() => t.remove(), 3800);
     }
-    function err(msg) { if (msg) toast(msg, 'bad'); }
+    function err(msg) { if (typeof msg === 'string') toast(msg, 'bad'); }
+    // Collapsible section headers (same ▾/▸ style as the Forge recipe tiers); state lives in settings.folded.
+    function folded(key) { return !!(st().settings.folded || {})[key]; }
+    function foldHead(key, title, extra = '') {
+        const f = folded(key);
+        return `<h3 class="toggle-h" data-act="fold" data-k="${key}"${tip(f ? 'Click to expand.' : 'Click to collapse.')}>${f ? '▸' : '▾'} ${title}${extra ? ` <span class="dim">${extra}</span>` : ''}</h3>`;
+    }
     function charPortrait(c, size = 32) {
         return `<canvas class="portrait px" data-char="${c.id}" width="${size}" height="${size}" style="width:${size}px;height:${size}px"></canvas>`;
     }
+    function applicantPortrait(i, size = 48) {
+        return `<canvas class="portrait px" data-ap="${i}" width="${size}" height="${size}" style="width:${size}px;height:${size}px"></canvas>`;
+    }
     function paintPortraits(root) {
         root.querySelectorAll('canvas.portrait').forEach(cv => {
-            const c = M.charById(st(), +cv.dataset.char); if (!c) return;
+            const ap = cv.dataset.ap != null && Array.isArray(st().applicants) ? st().applicants[+cv.dataset.ap] : null;
+            const c = ap ? { race: ap.race, look: ap.look, gear: {} } : M.charById(st(), +cv.dataset.char); if (!c) return;
             const spr = G.charSprite(c); if (!spr) { cv.dataset.retry = 1; return; }
             const x = cv.getContext('2d'); x.imageSmoothingEnabled = false; x.clearRect(0, 0, cv.width, cv.height);
             x.drawImage(spr, 0, 0, cv.width, cv.height);
@@ -209,12 +237,11 @@ RR.ui = (function () {
             ['settings', 'Settings', true],
         ].filter(t => t[2]);
     }
-    // Things waiting for the player on the Roster: promotions, unspent SP, new upgrades.
+    // Things waiting for the player on the Roster: promotions and new upgrades.
     function rosterTodo(s) {
         const lines = [];
         for (const c of s.roster) {
             if (K.canPromote(c) && !c.autoPromote) lines.push(`${c.name} can promote`);
-            if (!c.autoSpend && K.spFree(c) > 0) lines.push(`${c.name} has ${K.spFree(c)} SP to spend`);
         }
         const stash = S.stash(s).filter(i => i.new);
         const ups = stash.filter(it => s.roster.some(c => K.canEquip(c, it.key) && K.itemScore(c, it) > K.itemScore(c, c.gear[C.items[it.key].slot] != null ? s.items[c.gear[C.items[it.key].slot]] : null) + 0.01));
@@ -451,6 +478,7 @@ RR.ui = (function () {
                     : bar('st', c.stamina / S.STAMINA_MAX, `lane:st:${c.id}`);
                 const bEl = ch.querySelector('.bars');
                 const sig = (m ? 'r' : 'c') + (m?.base.maxMp ? 'm' : '');
+                if (m) delete bEl.dataset.tip; else bEl.dataset.tip = staminaTip(c);
                 if (bEl.dataset.sig !== sig) { bEl.dataset.sig = sig; bEl.innerHTML = html; }
                 else bEl.querySelectorAll('.stat-bar-fill').forEach((f, i) => { const v = m ? (i === 0 ? m.hp / m.base.maxHp : m.mp / m.base.maxMp) : c.stamina / S.STAMINA_MAX; f.dataset.barPct = (100 * U.clamp(v, 0, 1)).toFixed(1); if (i === 0 && m) f.style.background = RR.bars.hpColor(v); });
             });
@@ -514,7 +542,7 @@ RR.ui = (function () {
             const out = M.runOf(s, c);
             const pend = out && out !== p && here ? ' <span class="warn">(still on a run with ' + out.name + ')</span>' : out === p && !here ? '' : '';
             const busy = false;
-            return `<tr><td>${here ? `<button class="small bad" data-act="unassign" data-c="${c.id}" data-p="${pid}">Remove</button>` : (inP ? `<button class="small" data-act="assign" data-c="${c.id}" data-p="${pid}"${tip(`Move ${c.name} out of ${inP.name} and into ${p.name}.${out ? '\n' + c.name + ' finishes the current run with ' + out.name + ' first.' : ''}`)}>Switch</button>` : `<button class="small good" data-act="assign" data-c="${c.id}" data-p="${pid}">Add</button>`)}</td><td>${charPortrait(c, 24)}</td><td>${c.name}</td><td>${K.className(c.job)}</td><td>L${S.level(c)}</td><td>${bar('st', c.stamina / S.STAMINA_MAX)}</td>
+            return `<tr><td>${here ? `<button class="small bad" data-act="unassign" data-c="${c.id}" data-p="${pid}">Remove</button>` : (inP ? `<button class="small" data-act="assign" data-c="${c.id}" data-p="${pid}"${tip(`Move ${c.name} out of ${inP.name} and into ${p.name}.${out ? '\n' + c.name + ' finishes the current run with ' + out.name + ' first.' : ''}`)}>Switch</button>` : `<button class="small good" data-act="assign" data-c="${c.id}" data-p="${pid}">Add</button>`)}</td><td>${charPortrait(c, 24)}</td><td>${c.name}</td><td>${K.className(c.job)}</td><td>L${S.level(c)}</td><td${tip(staminaTip(c))}>${bar('st', c.stamina / S.STAMINA_MAX)}</td>
                 <td class="dim">${inP ? inP.name : 'Bench'}${out ? ` · <span class="warn">on a run with ${out.name}</span>` : ''}</td></tr>`;
         }).join('');
         modal(`<h2>${p.name}: party (${p.members.length}/${S.partyCap(s)})</h2>
@@ -570,7 +598,9 @@ RR.ui = (function () {
     }
     function campSectionsHtml(s) {
         const fl = s.campFloors || {};
-        let h = `<h3>Camp works</h3><p class="dim">Turn each corner of camp into a proper building: gravel paths, then real floors, then walls. Every step gives +5% speed to the job worked there (Bunks: +8% stamina recovery while resting).</p><div class="grid">`;
+        const built = Object.keys(D.CAMP_SECTIONS).reduce((n, k) => n + (fl[k] || 0), 0);
+        if (folded('campWorks')) return `<div class="section">${foldHead('campWorks', 'Camp works', `${built} steps built`)}</div>`;
+        let h = `<div class="section">${foldHead('campWorks', 'Camp works')}<p class="dim">Turn each corner of camp into a proper building: gravel paths, then real floors, then walls. Every step gives +5% speed to the job worked there (Bunks: +8% stamina recovery while resting).</p><div class="grid">`;
         for (const k in D.CAMP_SECTIONS) {
             const sec = D.CAMP_SECTIONS[k], t = fl[k] || 0, locked = sec.needs && !S.bld(s, sec.needs);
             if (locked && !t) continue;
@@ -579,7 +609,7 @@ RR.ui = (function () {
                 <div class="desc">${t ? `<span class="good">${D.CAMP_TIERS[t - 1].name}: +${t * (k === 'rest' ? 8 : 5)}% ${k === 'rest' ? 'rest recovery' : D.JOBS[k].name.toLowerCase() + ' speed'}</span><br>` : ''}${maxed ? 'Fully built.' : `Next: ${D.CAMP_TIERS[t].name}`}</div>
                 ${maxed ? '' : costHtml(cost)}<button data-act="buildFloor" data-k="${k}" ${maxed || !M.canAfford(s, cost) ? 'disabled' : ''}>${maxed ? 'Done' : 'Build'}</button></div>`;
         }
-        return h + `</div>`;
+        return h + `</div></div>`;
     }
     function beastPenHtml(s) {
         if (!M.beastsUnlocked(s)) return `<div class="section dim">🔒 Beast Pen: collapse the rift once to start taming pack animals and war beasts.</div>`;
@@ -629,16 +659,15 @@ RR.ui = (function () {
             const xpFrac = (c.xp - U.xpForLevel(L)) / Math.max(1, U.xpForLevel(L + 1) - U.xpForLevel(L));
             const p = M.partyOf(s, c.id), away = M.isAway(s, c);
             const jobs = Object.keys(D.JOBS).filter(j => M.jobUnlocked(s, j));
-            const sp = K.spFree(c);
             const lo = c.loadout || {};
             const path = c.origin ? `${K.className(c.origin)} → <b>${K.className(c.job)}</b>` : `<b>${K.className(c.job)}</b>`;
             html += `<div class="card"><div class="char">${charPortrait(c, 64).replace('class="portrait', 'class="portrait big')}<div>
                 <div class="head" style="margin:0"><span class="nm">${c.name}</span>${c.trait ? `<span class="pill accent"${tip(`${D.TRAITS[c.trait].name}: ${D.TRAITS[c.trait].desc}`)}>${D.TRAITS[c.trait].name}</span>` : ''}<span class="dim"${tip(`${U.titleCase(c.race)}: ${S.RACES[c.race].bonusText}\n\n${classTip(c.job)}`)}>${U.titleCase(c.race)} ${path}</span><span class="lv">Lv ${L}</span></div>
-                <div${tip(`Combat XP: ${U.fmt(c.xp - U.xpForLevel(L))} / ${U.fmt(U.xpForLevel(L + 1) - U.xpForLevel(L))} to Lv ${L + 1}.\nEvery 2 levels grants a skill point.`)}>${bar('xp', xpFrac, 'xp:' + c.id, 150)}</div>
+                <div${tip(`Combat XP: ${U.fmt(c.xp - U.xpForLevel(L))} / ${U.fmt(U.xpForLevel(L + 1) - U.xpForLevel(L))} to Lv ${L + 1}.\nEvery 2 levels grants a skill point, spent automatically.`)}>${bar('xp', xpFrac, 'xp:' + c.id, 150)}</div>
                 <div class="statline"${tip('HP/MP: health and mana. ATK vs DEF: physical (damage = ATK×2 − DEF). MAT vs MDF: magic. SPD: how often they act. EVA: % to dodge physical attacks.')}>HP <b>${stt.maxHp}</b> · MP <b>${stt.maxMp}</b> · ATK <b>${Math.round(stt.atk)}</b> · DEF <b>${Math.round(stt.def)}</b> · MAT <b>${Math.round(stt.mat)}</b> · MDF <b>${Math.round(stt.mdf)}</b> · SPD <b>${stt.spd}</b> · EVA <b>${stt.eva}</b></div>
                 <div class="statline">Skills: <b>${K.actions(c).map(a => `<span${tip(abilityTip(a, c))} class="hovertip">${K.ability(a).name}</span>`).join(', ') || '—'}</b></div>
                 <div class="statline">Reaction <b>${lo.reaction ? `<span${tip(abilityTip(lo.reaction, c))} class="hovertip">${K.ability(lo.reaction).name}</span>` : '—'}</b> · Support <b>${lo.support ? `<span${tip(abilityTip(lo.support, c))} class="hovertip">${K.ability(lo.support).name}</span>` : '—'}</b> · Movement <b>${lo.movement ? `<span${tip(abilityTip(lo.movement, c))} class="hovertip">${K.ability(lo.movement).name}</span>` : '—'}</b></div>
-                <div class="row-flex" style="margin-top:4px"><button class="small ${sp > 0 && !c.autoSpend ? 'alert' : ''}" data-act="skills" data-c="${c.id}">Skills${sp > 0 ? ` (${sp} SP)` : ''}</button>${S.proj(s, 'p_battle_plans') ? `<button class="small ${c.tactics?.length ? 'on' : ''}" data-act="tactics" data-c="${c.id}"${tip(c.tactics?.length ? 'Tactics:\n' + c.tactics.map((r, i) => `${i + 1}. If ${RR.combat.TACTIC_WHEN[r.when]?.name.toLowerCase()} → ${tacticDoName(r.do)}`).join('\n') : 'No tactics set: this adventurer uses its own judgement.')}>Tactics${c.tactics?.length ? ` (${c.tactics.length})` : ''}</button>` : ''}
+                <div class="row-flex" style="margin-top:4px"><button class="small" data-act="skills" data-c="${c.id}"${tip('See what this adventurer has learned and what comes next. Skill points are spent automatically.')}>Skills</button>${S.proj(s, 'p_battle_plans') ? `<button class="small ${c.tactics?.length ? 'on' : ''}" data-act="tactics" data-c="${c.id}"${tip(c.tactics?.length ? 'Tactics:\n' + c.tactics.map((r, i) => `${i + 1}. If ${RR.combat.TACTIC_WHEN[r.when]?.name.toLowerCase()} → ${tacticDoName(r.do)}`).join('\n') : 'No tactics set: this adventurer uses its own judgement.')}>Tactics${c.tactics?.length ? ` (${c.tactics.length})` : ''}</button>` : ''}
                     ${K.canPromote(c) ? K.cls(c.job).promotions.map(j => `<button class="small alert" data-act="promote" data-c="${c.id}" data-k="${j}"${tip(classTip(j))}>⬆ ${K.className(j)}</button>`).join('') : (!c.origin ? `<span class="dim" style="font-size:11px">Promotes at Lv ${K.PROMOTION_LEVEL}</span>` : '')}</div>
                 <div class="gear">${S.SLOTS.map(sl => { const it = c.gear[sl] != null ? s.items[c.gear[sl]] : null; return `<div class="slot" data-act="gearSlot" data-c="${c.id}" data-k="${sl}" style="cursor:pointer;${it ? `border-color:${rarityColor(it.key)}` : ''}"${tip(it ? itemTip(it) + '\n\nClick to change.' : `${SLOT_LABEL[sl]}: empty. Click to equip.`)}>${it ? itemIcon(it.key) : `<span class="dim" style="font-size:9px">${SLOT_LABEL[sl].slice(0, 4)}</span>`}</div>`; }).join('')}
                     ${S.stash(s).some(i => K.canEquip(c, i.key)) ? `<button class="small" data-act="equipBest" data-c="${c.id}"${tip('Equip the best items from the stash for each slot.' + (away ? '\nThis adventurer is on a run: new gear applies from the next run.' : ''))}>Best</button>` : ''}</div>
@@ -653,41 +682,42 @@ RR.ui = (function () {
         }
         html += `</div></div>`;
         if (S.proj(s, 'p_tavern_sign')) {
-            if (!s.applicants) S.rollApplicants(s);
+            if (!Array.isArray(s.applicants)) S.rollApplicants(s);
             const rr = D.APPLICANT_REROLL(s.applicantRerolls || 0);
+            const open = s.parties.find(q => q.members.length < S.partyCap(s));
             html += `<div class="section recruit"><div class="row-flex"><h3 style="margin:0">Recruit at the Tavern</h3>${costHtml(cost)}${full ? '<span class="warn">Roster full: upgrade the Tavern.</span>' : ''}
-                <span class="spacer" style="flex:1"></span><button class="small" data-act="rerollApplicants" ${M.canAfford(s, rr) ? '' : 'disabled'}${tip(`New applicants for every class (new names, races and traits).\nCosts ${U.fmt(rr.gold)} gold, rising with each reroll.`)}>🎲 New applicants (${U.fmt(rr.gold)}g)</button></div><div class="grid">`;
-            for (const job of K.T1) {
-                const c = K.cls(job), ap = s.applicants[job], tr = ap && D.TRAITS[ap.trait];
-                html += `<div class="card"${tip(classTip(job))}><div class="head"><span class="nm" style="color:${c.color || '#ddd'}">${K.className(job)}</span><span class="lv pill">${K.FRONT.has(job) ? 'front' : 'back'} row</span></div>
-                    <div class="desc">${c.role || ''}<br><span class="dim">→ ${c.promotions.map(K.className).join(' / ')}</span>${ap ? `<br>Applicant: <b>${ap.name}</b> <span class="dim"${tip(`${U.titleCase(ap.race)}: ${S.RACES[ap.race].bonusText}`)}>${U.titleCase(ap.race)}</span> · <span class="accent"${tip(tr.desc)}>${tr.name}</span>` : ''}</div><button data-act="recruit" data-k="${job}" ${full || !M.canAfford(s, cost) ? 'disabled' : ''}>Recruit ${K.className(job)}</button></div>`;
-            }
+                <span class="spacer" style="flex:1"></span><button class="small" data-act="rerollApplicants" ${M.canAfford(s, rr) ? '' : 'disabled'}${tip(`Send these four away and meet four new applicants (new classes, names, races and traits).\nCosts ${U.fmt(rr.gold)} gold, rising with each reroll.`)}>🎲 New applicants (${U.fmt(rr.gold)}g)</button></div>
+                <p class="dim" style="margin:4px 0 8px">${open ? `New recruits join ${open.name} automatically.` : 'Every company is full: new recruits wait on the bench.'}</p><div class="grid">`;
+            s.applicants.forEach((ap, i) => {
+                const c = K.cls(ap.job), tr = D.TRAITS[ap.trait];
+                html += `<div class="card"><div class="char">${applicantPortrait(i)}<div>
+                    <div class="head" style="margin:0"><span class="nm">${ap.name}</span><span class="pill accent"${tip(`${tr.name}: ${tr.desc}`)}>${tr.name}</span></div>
+                    <div><span class="dim"${tip(`${U.titleCase(ap.race)}: ${S.RACES[ap.race].bonusText}`)}>${U.titleCase(ap.race)}</span> <b style="color:${c.color || '#ddd'}"${tip(classTip(ap.job))}>${K.className(ap.job)}</b> <span class="pill">${K.FRONT.has(ap.job) ? 'front' : 'back'} row</span></div>
+                    <div class="desc">${c.role || ''}<br><span class="dim">→ ${c.promotions.map(K.className).join(' / ')}</span></div></div></div>
+                    <button data-act="recruit" data-k="${i}" ${full || !M.canAfford(s, cost) ? 'disabled' : ''} style="margin-top:6px">Hire ${ap.name}</button></div>`;
+            });
             html += `</div></div>`;
         }
         return html;
     }
 
-    // Skill tree modal: every learnable skill of the character's Tier 1 (and Tier 2) class.
+    // Skill overview: read-only. Skill points follow each class's default build automatically;
+    // the only choice is which advanced class to promote into.
     function skillsModal(cid) {
         const s = st(), c = M.charById(s, cid); if (!c) return;
-        const sp = K.spFree(c);
-        let html = `<h2>${c.name}: skills <span class="dim">${sp} SP free · ${K.spEarned(c)} earned (1 per 2 levels)</span></h2>
-            <div class="row-flex"><label class="statline"><input type="checkbox" data-change="autoSpend" data-c="${c.id}" ${c.autoSpend ? 'checked' : ''}> Auto-spend SP using the chosen build</label></div>`;
+        let html = `<h2>${c.name}: skills <span class="dim">Lv ${S.level(c)} · ${K.spEarned(c)} skill points earned (1 per 2 levels)</span></h2>
+            <p class="dim">Skill points are spent automatically along each class's build. ${c.name} learns new skills and ranks up existing ones as they level.</p>`;
         for (const job of K.jobs(c)) {
-            const cl = K.cls(job);
-            html += `<h3 style="margin-top:12px">${K.className(job)} <span class="dim">${cl.skillsetName || ''}</span></h3>`;
-            if (cl.builds.length) html += `<div class="row-flex statline">Build: ${cl.builds.map(b => `<button class="small ${(c.builds[job] || cl.builds[0].key) === b.key ? 'on' : ''}" data-act="setBuild" data-c="${c.id}" data-j="${job}" data-k="${b.key}"${tip(b.desc + '\nOrder: ' + b.steps.map(st2 => (K.ability(st2.replace('+', ''))?.name || st2) + (st2.endsWith('+') ? ' ↑' : '')).join(' → '))}>${b.name}</button>`).join('')}</div>`;
-            html += `<table class="t">`;
-            for (const [key, def] of Object.entries(cl.learnable)) {
+            const cl = K.cls(job), b = cl.builds?.[0];
+            const order = b ? b.steps.map(x => x.replace('+', '')).filter((k, i, a) => a.indexOf(k) === i) : [];
+            const keys = [...order, ...Object.keys(cl.learnable).filter(k => !order.includes(k))];
+            html += `<h3 style="margin-top:12px">${K.className(job)} <span class="dim">${cl.skillsetName || ''}${b ? ' · ' + b.name : ''}</span></h3><table class="t">`;
+            for (const key of keys) {
                 const a = K.ability(key); if (!a) continue;
                 const r = K.rank(c, key), slot = K.slotOf(key);
-                const blk = K.learnBlocker(c, key);
-                let btn = '';
-                if (!r) btn = `<button class="small ${blk ? '' : 'good'}" data-act="learn" data-c="${c.id}" data-k="${key}" ${blk ? 'disabled' : ''}>Learn (${def.sp} SP)</button>${blk && blk !== 'learned' ? ` <span class="dim" style="font-size:11px">${blk}</span>` : ''}`;
-                else if (K.upgradeable(key) && r < K.MAX_RANK) btn = `<button class="small" data-act="upgrade" data-c="${c.id}" data-k="${key}" ${K.canUpgrade(c, key) ? '' : 'disabled'}>Rank up (${r} SP)</button>`;
-                const equipped = slot !== 'action' && c.loadout[slot] === key;
-                const eqBtn = r && slot !== 'action' ? `<button class="small ${equipped ? 'on' : ''}" data-act="loadout" data-c="${c.id}" data-k="${key}" data-j="${slot}">${equipped ? 'Equipped' : 'Equip'}</button>` : '';
-                html += `<tr class="${r ? '' : 'dim'}"><td><span${tip(abilityTip(key, c))} class="hovertip">${a.name}</span>${r > 1 ? ' ' + ['', 'I', 'II', 'III'][r] : ''}</td><td class="dim">${slot}</td><td style="font-size:11px">${K.fillDesc(a).slice(0, 110)}${K.fillDesc(a).length > 110 ? '…' : ''}</td><td>${btn} ${eqBtn}</td></tr>`;
+                const inUse = slot === 'action' ? r > 0 : c.loadout[slot] === key;
+                const status = !r ? '<span class="dim">Coming later</span>' : slot === 'action' || inUse ? '<span class="good">In use</span>' : '<span class="dim">Learned</span>';
+                html += `<tr class="${r ? '' : 'dim'}"><td><span${tip(abilityTip(key, c))} class="hovertip">${a.name}</span>${r > 1 ? ' ' + ['', 'I', 'II', 'III'][r] : ''}</td><td class="dim">${slot}</td><td style="font-size:11px">${K.fillDesc(a).slice(0, 110)}${K.fillDesc(a).length > 110 ? '…' : ''}</td><td>${status}</td></tr>`;
             }
             html += `</table>`;
         }
@@ -751,22 +781,25 @@ RR.ui = (function () {
     // ── Camp ─────────────────────────────────────────────────────────────────
     function renderCamp() {
         const s = st();
-        let html = `<h2>Camp</h2><canvas class="camp-scene" id="camp-scene"></canvas>
+        let html = `<h2>Camp</h2><div id="camp-scene-slot"></div>
             <p class="dim">Adventurers who aren't on an expedition work a camp job and recover stamina. Resting doubles recovery; every other job trains a skill.</p>`;
         // jobs summary
         const groups = {};
         for (const c of s.roster) if (!M.isAway(s, c)) (groups[c.work] = groups[c.work] || []).push(c.name);
         const jobs = Object.keys(D.JOBS).filter(j => M.jobUnlocked(s, j));
-        html += `<div class="section"><h3>Camp jobs</h3><table class="t">${s.roster.map(c => {
+        const atCamp = s.roster.filter(c => !M.isAway(s, c)).length;
+        if (folded('campJobs')) html += `<div class="section">${foldHead('campJobs', 'Camp jobs', `${atCamp}/${s.roster.length} at camp`)}</div>`;
+        else html += `<div class="section">${foldHead('campJobs', 'Camp jobs')}<table class="t">${s.roster.map(c => {
             const away = M.isAway(s, c), p = M.partyOf(s, c.id);
             return `<tr><td>${charPortrait(c, 24)}</td><td>${c.name} <span class="dim">Lv ${S.level(c)} ${K.className(c.job)}</span></td>
-                <td>${bar('st', c.stamina / S.STAMINA_MAX, 'camp:st:' + c.id, 80)}</td>
+                <td${tip(staminaTip(c))}>${bar('st', c.stamina / S.STAMINA_MAX, 'camp:st:' + c.id, 80)}</td>
                 <td>${jobs.map(j => `<button class="small ${c.work === j ? 'on' : ''}" data-act="setWork" data-c="${c.id}" data-k="${j}"${tip(`${D.JOBS[j].name}${j !== 'rest' ? ' (Lv ' + S.skillLevel(c, j) + ')' : ''}\n${D.JOBS[j].desc}`)}>${D.JOBS[j].name}${j !== 'rest' ? ' ' + S.skillLevel(c, j) : ''}</button>`).join(' ')}</td>
                 <td class="dim">${away ? '» on expedition (works when back)' : p ? p.name + ', at camp' : 'Bench'}</td></tr>`;
         }).join('')}</table></div>`;
         html += campSectionsHtml(s);
         html += beastPenHtml(s);
-        html += `<h3>Buildings</h3><div class="grid">`;
+        if (folded('buildings')) return html + `<div class="section">${foldHead('buildings', 'Buildings', `${Object.values(s.buildings).filter(v => v > 0).length} built`)}</div>`;
+        html += `<div class="section">${foldHead('buildings', 'Buildings')}<div class="grid">`;
         for (const k in D.BUILDINGS) {
             const b = D.BUILDINGS[k];
             if (b.unlock && !S.proj(s, b.unlock)) continue;
@@ -781,7 +814,7 @@ RR.ui = (function () {
                 <div class="desc">${lv ? b.desc : `${b.first ? `<span class="good">${b.first}</span><br>` : ''}Each level: ${b.desc}`}</div>${costHtml(cost)}
                 <button data-act="build" data-k="${k}" ${M.canAfford(s, cost) ? '' : 'disabled'}>${lv ? 'Upgrade' : 'Build'}</button></div>`;
         }
-        html += `</div>`;
+        html += `</div></div>`;
         return html;
     }
 
@@ -878,7 +911,9 @@ RR.ui = (function () {
 
     function contractsHtml(s) {
         if (!S.proj(s, 'p_tavern_sign')) return '';
-        let h = `<h3>Tavern Contracts</h3><p class="dim">Hire help for 10 minutes of game time. Prices follow your recent income.</p><div class="grid">`;
+        const active = s.buffs.filter(b => D.CONTRACTS[b.key] && b.until > s.time).length;
+        if (folded('contracts')) return `<div class="section">${foldHead('contracts', 'Tavern Contracts', active ? `${active} active` : '')}</div>`;
+        let h = `<div class="section">${foldHead('contracts', 'Tavern Contracts', active ? `${active} active` : '')}<p class="dim">Hire help for 10 minutes of game time. Prices follow your recent income.</p><div class="grid">`;
         for (const k in D.CONTRACTS) {
             const c = D.CONTRACTS[k];
             if (c.unlock && !S.proj(s, c.unlock)) continue;
@@ -886,7 +921,7 @@ RR.ui = (function () {
             h += `<div class="card" style="${b ? 'border-color:var(--good)' : ''}"><div class="head"><span class="nm">${c.name}</span>${b ? `<span class="lv good">${U.fmtTime(b.until - s.time)}</span>` : ''}</div><div class="desc">${c.desc}</div>
                 ${b ? '' : costHtml(cost)}<button data-act="contract" data-k="${k}" ${b || !M.canAfford(s, cost) ? 'disabled' : ''}>${b ? 'Active' : 'Hire'}</button></div>`;
         }
-        return h + `</div>`;
+        return h + `</div></div>`;
     }
 
     // ── Projects ─────────────────────────────────────────────────────────────
@@ -920,6 +955,12 @@ RR.ui = (function () {
         const j = C.enemyJobs[job]; if (j?.sprite && SPRITE_SET.has(j.sprite)) return j.sprite;
         return 'shadow_imp';
     }
+    // Rifthold's Story text for the realm; the epilogue appears once its boss has fallen.
+    function realmLore(s, k) {
+        const L = RR.lore?.[k]; if (!L) return D.REALMS[k].blurb ? `<div class="statline lore">${D.REALMS[k].blurb}</div>` : '';
+        const after = L.after && s.persist.bestiary['boss_' + k] ? `<p class="good">${L.after}</p>` : '';
+        return `<div class="statline lore">${L.text.map(t => `<p>${t}</p>`).join('')}${after}</div>`;
+    }
     function renderCodex() {
         const s = st();
         let html = `<h2>Codex</h2><div class="section"><h3>Realms &amp; Mastery</h3><p class="dim">Every clear earns realm mastery: +1% loot and +0.5% walk speed per level in that realm. Mastery survives a Rift Collapse.</p><table class="t">
@@ -931,7 +972,7 @@ RR.ui = (function () {
             const ms = s.persist.mastery[k] || { xp: 0, level: 1 };
             const req = R.requires ? (R.requires.project ? `Project: ${D.PROJECTS[R.requires.project].name}` : `${R.requires.clears || 1}× ${D.REALMS[R.requires.realm].name}`) : '';
             html += `<tr class="${un ? '' : 'dim'}"><td${un ? tip(realmTip(k)) : ''}>${un ? realmSprite(k) : '<span class="realm-sprite" style="width:32px;height:32px;background:#222"></span>'}</td>
-                <td>${un ? R.name : '???'} <span class="pill" style="color:${D.CHAINS[R.chain].color}">${D.CHAINS[R.chain].name}</span>${R.boss ? ' ☠' : ''}${un && R.rbName && R.rbName !== R.name ? `<div class="statline">${R.rbName}: ${R.blurb || ''}</div>` : ''}${un ? '' : `<div class="statline">Unlock: ${req}</div>`}</td>
+                <td>${un ? R.name : '???'}${un && R.rbName && R.rbName.replace(/^The /, '') !== R.name ? ` <span class="dim">(${R.rbName})</span>` : ''} <span class="pill" style="color:${D.CHAINS[R.chain].color}">${D.CHAINS[R.chain].name}</span>${R.boss ? ' ☠' : ''}${un ? realmLore(s, k) : `<div class="statline">Unlock: ${req}</div>`}</td>
                 <td>${rs.clears || 0}</td><td>${rs.wipes || 0}</td><td>${rs.maxTier || '–'}</td>
                 <td${un ? tip(`Mastery Lv ${ms.level}: +${ms.level - 1}% loot, +${((ms.level - 1) * 0.5).toFixed(1)}% walk speed here.\n${Math.floor(ms.xp)} / ${M.masteryNeed(ms.level)} XP to next level.`) : ''}>${un ? `Lv ${ms.level} ${bar('xp', ms.xp / M.masteryNeed(ms.level), 'mastery:' + k, 110)}${s.resources.tome >= D.TOME_LORE_COST && ms.level < 99 ? ` <button class="small" data-act="tomeLore" data-k="${k}"${tip(`Realm Lore: spend ${D.TOME_LORE_COST} Arcane Tomes for +1 mastery level here.`)}>+1 (${D.TOME_LORE_COST} tomes)</button>` : ''}` : ''}</td></tr>`;
         }
@@ -1005,7 +1046,7 @@ ${U.fmt(h.g)} gold per hour`)}><rect x="${(X(h.t) - bw / 2).toFixed(1)}" y="${T}
         const gain = M.collapseGain(s);
         let html = `<h2>Rift Collapse</h2>
             <div class="card section" style="border-color:var(--accent)"><p>Collapse the rift to reset your camp, buildings, resources, gear, skills and projects. You keep <b>Rift Shards</b>, upgrades, realm mastery, the bestiary and Time Shards.
-            You keep up to ${S.rosterCap(S.newRun(P))} of your first adventurers, but they lose their levels unless you have Veteran Memory.</p>
+            You choose up to ${S.rosterCap(S.newRun(P))} adventurers to keep, but they lose their levels unless you have Veteran Memory.</p>
             <p${tip(collapseTip(s))}>Collapse value: <b style="text-decoration:underline dotted;cursor:help">${M.collapseValue(s)}</b> (best so far ${P.bestCollapseValue || 0}). It grows with the highest tier you've cleared in each realm (weighted by realm difficulty), the bosses you've slain, and your lifetime gold.</p>
             <div class="row-flex"><span style="font-size:18px">Collapse now for <b class="accent">+${gain}</b> Rift Shards</span>
             <button class="primary" data-act="collapse" ${gain > 0 ? '' : 'disabled'}>Collapse the Rift</button></div></div>
@@ -1019,6 +1060,25 @@ ${U.fmt(h.g)} gold per hour`)}><rect x="${(X(h.t) - bw / 2).toFixed(1)}" y="${T}
                 <button class="primary" data-act="cup" data-k="${k}" ${maxed || P.riftShards < u.cost(lv) ? 'disabled' : ''}>${maxed ? 'Maxed' : `Buy (${u.cost(lv)} ✧)`}</button></div>`;
         }
         return html + `</div>`;
+    }
+
+    // Confirm dialog: pick which adventurers survive the collapse.
+    let collapseKeep = [];
+    const keepCap = () => S.rosterCap(S.newRun(st().persist));
+    function collapseModal() {
+        const s = st(), cap = keepCap();
+        collapseKeep = collapseKeep.filter(id => M.charById(s, id));
+        const mem = S.up(s, 'c_memory') * 10;
+        const rows = s.roster.map(c => {
+            const on = collapseKeep.includes(c.id), tr = c.trait && D.TRAITS[c.trait];
+            return `<tr class="${on ? 'cur' : 'dim'}"><td>${charPortrait(c, 24)}</td><td>${c.name}${tr ? ` <span class="pill accent"${tip(`${tr.name}: ${tr.desc}`)}>${tr.name}</span>` : ''}</td><td>${U.titleCase(c.race)} ${K.className(c.origin || c.job)}</td><td>Lv ${S.level(c)}</td>
+                <td><button class="small ${on ? 'on' : ''}" data-act="collapseKeep" data-c="${c.id}" ${!on && collapseKeep.length >= cap ? 'disabled' : ''}>${on ? '✔ Keep' : 'Keep'}</button></td></tr>`;
+        }).join('');
+        modal(`<h2>Collapse the Rift?</h2><p>You will gain <b class="accent">${M.collapseGain(s)}</b> Rift Shards and restart from the Wild Frontiers.</p>
+            <h3>Who stays? <span class="dim">${collapseKeep.length}/${cap}</span></h3>
+            <p class="dim">Kept adventurers return to their Tier 1 class with their name, race and trait${mem ? `, keeping ${mem}% of their combat XP (Veteran Memory)` : ', starting again from Lv 1'}. Everyone else leaves.</p>
+            <table class="t">${rows}</table>
+            <div class="row-flex" style="margin-top:10px"><button class="primary" data-act="collapseYes" ${collapseKeep.length ? '' : 'disabled'}>Collapse</button><button data-act="closeModal">Cancel</button></div>`);
     }
 
     // ── Settings ─────────────────────────────────────────────────────────────
@@ -1183,10 +1243,6 @@ ${U.fmt(h.g)} gold per hour`)}><rect x="${(X(h.t) - bw / 2).toFixed(1)}" y="${T}
             case 'unrelic': err(M.act.unequipRelic(s, pid, d.k)); break;
             case 'pressure': M.act.setPressure(s, pid, +d.k); laneSig = ''; break;
             case 'skills': skillsModal(cid); return;
-            case 'learn': err(M.act.learn(s, cid, d.k)); break;
-            case 'upgrade': err(M.act.upgrade(s, cid, d.k)); break;
-            case 'loadout': { const c = M.charById(s, cid); M.act.setLoadout(s, cid, d.j, c.loadout[d.j] === d.k ? null : d.k); break; }
-            case 'setBuild': M.act.setBuild(s, cid, d.j, d.k); break;
             case 'promote': { err(M.act.promote(s, cid, d.k)); toast(`${M.charById(s, cid).name} is now a ${K.className(d.k)}!`, 'gold'); break; }
             case 'gearSlot': gearModal(cid, d.k); return;
             case 'equipItem': err(M.act.equip(s, cid, +d.k)); break;
@@ -1204,6 +1260,7 @@ ${U.fmt(h.g)} gold per hour`)}><rect x="${(X(h.t) - bw / 2).toFixed(1)}" y="${T}
             case 'tacticEdit': M.act.setTactic(s, cid, +d.i, d.k); break;
             case 'beast': M.act.assignBeast(s, pid, d.k); break;
             case 'unbeast': M.act.unassignBeast(s, pid, d.k); break;
+            case 'fold': { const f = s.settings.folded = s.settings.folded || {}; f[d.k] = !f[d.k]; break; }
             case 'forgeTier': { const h = s.settings.forgeHidden = s.settings.forgeHidden || {}; h[d.k] = !h[d.k]; break; }
             case 'buildFloor': err(M.act.buildFloor(s, d.k)); break;
             case 'tameBeast': err(M.act.tameBeast(s, d.k)); break;
@@ -1218,7 +1275,7 @@ ${U.fmt(h.g)} gold per hour`)}><rect x="${(X(h.t) - bw / 2).toFixed(1)}" y="${T}
             case 'unassign': err(M.act.assign(s, cid, null)); break;
             case 'row': M.act.toggleRow(s, cid); break;
             case 'opp': M.act.resolveOpportunity(s, d.o, +d.i); break;
-            case 'recruit': err(M.act.recruit(s, d.k)); break;
+            case 'recruit': { const r = M.act.recruit(s, +d.k); if (typeof r === 'string') err(r); else if (r) { toast(`${r.char.name} joins ${r.party ? r.party.name : 'the bench'}.`, 'gold'); laneSig = ''; } break; }
             case 'build': err(M.act.buyBuilding(s, d.k)); break;
             case 'project': err(M.act.buyProject(s, d.k)); break;
             case 'craft': { const r = M.act.craft(s, d.k); if (typeof r === 'string') err(r); else { const got = M.act.equipAll(s).filter(g => g.endsWith(C.items[d.k].name)); toast(`Crafted ${C.items[d.k].name}${got.length ? ` and equipped it on ${got[0].split(':')[0]}` : '. It went to the stash'}.`); } break; }
@@ -1226,11 +1283,9 @@ ${U.fmt(h.g)} gold per hour`)}><rect x="${(X(h.t) - bw / 2).toFixed(1)}" y="${T}
             case 'equipAll': { const got = M.act.equipAll(s); toast(got.length ? `Equipped: ${got.slice(0, 6).join('; ')}${got.length > 6 ? ` and ${got.length - 6} more` : ''}.` : 'Nothing in the stash is an upgrade for anyone.'); break; }
             case 'readTome': { const r = M.act.readTome(s, cid); if (r) toast(r); break; }
             case 'sell': { const have = Math.floor(s.resources[d.k] || 0); const n = d.n === 'all' ? have : d.n === 'half' ? Math.floor(have / 2) : +d.n; const g = M.act.sell(s, d.k, n); if (g) toast(`Sold for ${U.fmt(g)} gold.`, 'gold'); break; }
-            case 'collapse':
-                modal(`<h2>Collapse the Rift?</h2><p>You will gain <b class="accent">${M.collapseGain(s)}</b> Rift Shards and restart from the Wild Frontiers.</p>
-                    <div class="row-flex"><button class="primary" data-act="collapseYes">Collapse</button><button data-act="closeModal">Cancel</button></div>`);
-                return;
-            case 'collapseYes': { const ns = M.collapse(s); RR.main.replaceState(ns); closeModal(); tab = 'collapse'; laneSig = ''; toast('The rift collapses… and reforms.', 'gold'); break; }
+            case 'collapse': collapseKeep = s.roster.slice(0, keepCap()).map(c => c.id); collapseModal(); return;
+            case 'collapseKeep': { const i = collapseKeep.indexOf(cid); if (i >= 0) collapseKeep.splice(i, 1); else if (collapseKeep.length < keepCap()) collapseKeep.push(cid); collapseModal(); return; }
+            case 'collapseYes': { const ns = M.collapse(s, collapseKeep); RR.main.replaceState(ns); closeModal(); tab = 'collapse'; laneSig = ''; toast('The rift collapses… and reforms.', 'gold'); break; }
             case 'cup': err(M.buyCollapseUpgrade(s, d.k)); break;
             case 'closeModal': closeModal(); break;
             case 'credits': modal(renderCredits()); return;
@@ -1256,7 +1311,6 @@ ${U.fmt(h.g)} gold per hour`)}><rect x="${(X(h.t) - bw / 2).toFixed(1)}" y="${T}
             case 'fcRealm': forecastModal(+d.p, t.value); return;
             case 'tactic': M.act.setTactic(s, +d.c, +d.i, d.k, t.value); if (modalRefresh) modalRefresh(); return;
             case 'job': M.act.setJob(s, +d.c, t.value); break;
-            case 'autoSpend': M.act.toggleAutoSpend(s, +d.c); break;
             case 'autoPromote': M.act.setAutoPromote(s, +d.c, t.value); break;
             case 'brew': s.brewTargets[d.k] = Math.max(0, Math.floor(+t.value || 0)); break;
             case 'vol': s.settings[d.k] = +t.value; applyAudio(); break;
@@ -1266,6 +1320,16 @@ ${U.fmt(h.g)} gold per hour`)}><rect x="${(X(h.t) - bw / 2).toFixed(1)}" y="${T}
     }
 
     // ── Refresh ──────────────────────────────────────────────────────────────
+    // The camp scene canvas lives outside the re-rendered markup. Recreating it on every
+    // re-render reset it to the default 300×150 size for a frame, which made the page jump.
+    let campCanvas = null;
+    function mountCampScene() {
+        const slot = $('#camp-scene-slot'); if (!slot) return;
+        if (!campCanvas) { campCanvas = document.createElement('canvas'); campCanvas.className = 'camp-scene'; campCanvas.id = 'camp-scene'; }
+        if (campCanvas.parentNode !== slot) slot.appendChild(campCanvas);
+    }
+    // Hold timed re-renders while the player is scrolling, so a rewrite never fights the scroll.
+    let lastScroll = 0;
     function refresh(force = false) {
         const now = performance.now();
         renderTabs();
@@ -1277,7 +1341,7 @@ ${U.fmt(h.g)} gold per hour`)}><rect x="${(X(h.t) - bw / 2).toFixed(1)}" y="${T}
         // avoid clobbering a focused input
         const ae = document.activeElement;
         if (!force && ae && $('#view').contains(ae) && (ae.tagName === 'INPUT' || ae.tagName === 'SELECT')) return;
-        if (!force && now - lastFull < 400) return;
+        if (!force && (now - lastFull < 400 || now - lastScroll < 250)) return;
         lastFull = now;
         const scroll = $('#view').scrollTop;
         const fn = { roster: renderRoster, camp: renderCamp, forge: renderForge, alchemy: renderAlchemy, market: renderMarket, projects: renderProjects, codex: renderCodex, stats: renderStats, collapse: renderCollapse, settings: renderSettings }[tab];
@@ -1285,6 +1349,7 @@ ${U.fmt(h.g)} gold per hour`)}><rect x="${(X(h.t) - bw / 2).toFixed(1)}" y="${T}
         let html;
         try { html = fn(); } catch (e) { console.error(e); html = `<h2>Something went wrong</h2><p class="bad">${esc(e.message)}</p><pre class="dim" style="white-space:pre-wrap;font-size:11px">${esc((e.stack || '').split('\n').slice(0, 4).join('\n'))}</pre><p class="dim">Please send this to the developer. Other tabs still work.</p>`; }
         if (!setHTML($('#view'), html)) return;
+        mountCampScene();
         $('#view').scrollTop = scroll;
         paintPortraits($('#view'));
     }
@@ -1307,6 +1372,9 @@ ${U.fmt(h.g)} gold per hour`)}><rect x="${(X(h.t) - bw / 2).toFixed(1)}" y="${T}
         window.addEventListener('blur', release);
         document.addEventListener('click', onClick);
         document.addEventListener('change', onChange);
+        const onScroll = () => { lastScroll = performance.now(); };
+        $('#view').addEventListener('scroll', onScroll, { passive: true });
+        window.addEventListener('scroll', onScroll, { passive: true });   // mobile layout scrolls the page
         setupTooltip();
         setupTouch();
         setupTabStrip();

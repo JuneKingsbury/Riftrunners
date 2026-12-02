@@ -278,3 +278,6 @@ svg.chart .bin:hover .xh, svg.chart .bin:hover .pt { opacity: 1; }
 .card.ach { opacity: 0.55; }
 .card.ach.on { opacity: 1; border-color: var(--gold); }
 .toggle-h { cursor: pointer; user-select: none; } .toggle-h:hover { color: var(--accent); }
+.statline.lore p { margin: 4px 0; max-width: 80ch; line-height: 1.35; }
+.statline.lore p.good { color: var(--good); }
+.recruit .char canvas.portrait { width: 48px; height: 48px; }

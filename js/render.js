@@ -781,58 +781,82 @@ RR.gfx = (function () {
 
     // ── Camp diorama (Camp tab) ──────────────────────────────────────────────
     const STATIONS = {
-        rest:    { x: 0.08, sprite: 'buildings/bed.png', b: null },
-        forage:  { x: 0.30, sprite: 'buildings/wildflowers.png', b: 'herb_garden', extra: ['buildings/bramble.png', 'resources/tree.png'] },
-        smith:   { x: 0.48, sprite: 'buildings/anvil.png', b: 'forge', extra: ['buildings/forge_core.png'] },
-        alchemy: { x: 0.65, sprite: 'buildings/cauldron.png', b: 'alchemy_lab', extra: ['buildings/alchemy_table.png'] },
-        study:   { x: 0.82, sprite: 'buildings/bookcase.png', b: 'library', extra: ['buildings/research_desk.png', 'buildings/candle.png'] },
+        rest:    { sprite: 'buildings/bed.png', b: null },
+        forage:  { sprite: 'buildings/wildflowers.png', b: 'herb_garden', extra: ['buildings/bramble.png', 'resources/tree.png'] },
+        smith:   { sprite: 'buildings/anvil.png', b: 'forge', extra: ['buildings/forge_core.png'] },
+        alchemy: { sprite: 'buildings/cauldron.png', b: 'alchemy_lab', extra: ['buildings/alchemy_table.png'] },
+        study:   { sprite: 'buildings/bookcase.png', b: 'library', extra: ['buildings/research_desk.png', 'buildings/candle.png'] },
     };
+    // Every job gets the same whole number of tiles. If five side by side would leave each
+    // job under 4 tiles (phones, narrow windows), the camp wraps into two rows (3 + 2) instead.
+    // Each row is centred; spare tiles are split between its ends.
+    const CAMP_ROW_H = 64;
+    function campSections(W) {
+        const keys = Object.keys(STATIONS), tiles = Math.floor(W / 16);
+        let perRow = keys.length, per = Math.floor(tiles / perRow);
+        if (per < 4) { perRow = Math.ceil(keys.length / 2); per = Math.max(2, Math.floor(tiles / perRow)); }
+        const out = { rows: Math.ceil(keys.length / perRow) };
+        keys.forEach((j, i) => {
+            const row = Math.floor(i / perRow), inRow = Math.min(perRow, keys.length - row * perRow);
+            const off = Math.max(0, Math.floor((tiles - per * inRow) / 2)) * 16, x0 = off + (i % perRow) * per * 16;
+            out[j] = { x0, x1: x0 + per * 16, mid: x0 + per * 8, w: per * 16, oy: row * CAMP_ROW_H };
+        });
+        return out;
+    }
+    // A fully built section's standing prop (crate, shelf, chest...), not its torch or rug.
+    function floorProp(j, tier) { return tier >= 3 ? (D.CAMP_SECTIONS[j]?.props || []).find(pp => !pp.includes('torch') && !pp.includes('rug')) || null : null; }
+    // Where a job's station items sit in its section: the main sprite, then as many extras as fit, ending at `end`.
+    // Outside Bunks, a standing prop claims the section's right end first, since it shows the camp-works upgrade.
+    function stationLayout(j, sec, tier) {
+        const st = STATIONS[j], sx = sec.x0 + (sec.w >= 64 ? 10 : 4);
+        const bound = j !== 'rest' && floorProp(j, tier) ? sec.x1 - 18 : sec.x1 + 2;
+        const extras = (st.extra || []).filter((e, i) => sx + 16 + i * 14 + 16 <= bound);
+        return { sx, extras, end: sx + 16 + (extras.length ? (extras.length - 1) * 14 + 16 : 0) };
+    }
     const camp = { parts: null, st: {}, last: 0 };
     function renderCampScene(cv, s) {
         SC = (cv.clientWidth || 600) < 700 ? 2 : 3;
-        const w = cv.clientWidth || 600, h = 64 * SC;
+        const w = cv.clientWidth || 600, W = w / SC, SEC = campSections(W), h = CAMP_ROW_H * SEC.rows * SC;
         if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
         const x = cv.getContext('2d'); x.imageSmoothingEnabled = false;
-        const W = w / SC, now = performance.now();
+        const now = performance.now();
         const dt = Math.min(0.1, (now - (camp.last || now)) / 1000); camp.last = now;
         if (!camp.parts) camp.parts = new A.Particles();
-        for (let tx = 0; tx < W / 16 + 1; tx++) for (let ty = 0; ty < 4; ty++) draw(x, img(hash(tx * 11 + ty * 3) > 0.85 ? 'terrain/dirt.png' : 'terrain/grass.png'), tx * 16, ty * 16);
+        for (let tx = 0; tx < W / 16 + 1; tx++) for (let ty = 0; ty < 4 * SEC.rows; ty++) draw(x, img(hash(tx * 11 + ty * 3) > 0.85 ? 'terrain/dirt.png' : 'terrain/grass.png'), tx * 16, ty * 16);
         // camp sections: paths → floors → walls, each spanning its station's share of the camp
-        const keys = Object.keys(STATIONS), fl = s.campFloors || {};
-        keys.forEach((j, i) => {
+        const fl = s.campFloors || {};
+        Object.keys(STATIONS).forEach(j => {
             const t = fl[j] || 0; if (!t) return;
             const sec = D.CAMP_SECTIONS[j]; if (!sec) return;
-            const x0 = i ? (STATIONS[keys[i - 1]].x + STATIONS[j].x) / 2 * W + 8 : 0;
-            const x1 = i < keys.length - 1 ? (STATIONS[j].x + STATIONS[keys[i + 1]].x) / 2 * W + 8 : W - 26;
-            const t0 = Math.floor(x0 / 16), t1 = Math.ceil(x1 / 16);
-            x.save(); x.beginPath(); x.rect(x0 * SC, 0, (x1 - x0) * SC, 64 * SC); x.clip();
-            for (let tx = t0; tx < t1; tx++) {
-                if (t === 1) draw(x, img(sec.floors[0]), tx * 16, 44);
-                else { draw(x, img(sec.floors[t - 1]), tx * 16, 32); draw(x, img(sec.floors[t - 1]), tx * 16, 48); }
-                if (t >= 3) draw(x, img(sec.wall), tx * 16, 16);
+            const { x0, x1, oy } = SEC[j];
+            for (let px = x0; px < x1; px += 16) {
+                if (t === 1) draw(x, img(sec.floors[0]), px, oy + 44);
+                else { draw(x, img(sec.floors[t - 1]), px, oy + 32); draw(x, img(sec.floors[t - 1]), px, oy + 48); }
+                if (t >= 3) draw(x, img(sec.wall), px, oy + 16);
             }
-            x.restore();
-            if (t >= 2) { x.fillStyle = 'rgba(0,0,0,0.35)'; x.fillRect(Math.round(x0 * SC), 32 * SC, SC, 32 * SC); x.fillRect(Math.round(x1 * SC) - SC, 32 * SC, SC, 32 * SC); }
+            if (t >= 2) { x.fillStyle = 'rgba(0,0,0,0.35)'; x.fillRect(Math.round(x0 * SC), (oy + 32) * SC, SC, 32 * SC); x.fillRect(Math.round(x1 * SC) - SC, (oy + 32) * SC, SC, 32 * SC); }
             if (t >= 3) {
                 const mid = (x0 + x1) / 2;
-                if (j !== 'forage') draw(x, img('buildings/door_open.png'), mid - 8, 16);
+                if (j !== 'forage') draw(x, img('buildings/door_open.png'), mid - 8, oy + 16);
+                // Torches hang on the wall's right end and rugs lie mid-floor. The standing prop takes the right
+                // end (in Bunks: beside the bed, clear of the campfire); it's skipped only if there's no room at all.
+                const lay = stationLayout(j, SEC[j], t);
                 (sec.props || []).forEach((pp, k) => {
-                    const px = k ? x1 - 18 : x0 + 2;
-                    if (pp.includes('torch')) { draw(x, img(pp), px, 16); glow(x, (px + 8) * SC, 20 * SC, 26, '255,170,70', 0.3 + 0.06 * Math.sin(now / 110 + k)); }
-                    else if (pp.includes('rug')) draw(x, img(pp), mid - 8, 46, { alpha: 0.9 });
-                    else draw(x, img(pp), px, 30);
+                    if (pp.includes('torch')) { const px = x1 - 18; draw(x, img(pp), px, oy + 16); glow(x, (px + 8) * SC, (oy + 20) * SC, 26, '255,170,70', 0.3 + 0.06 * Math.sin(now / 110 + k)); }
+                    else if (pp.includes('rug')) draw(x, img(pp), mid - 8, oy + 46, { alpha: 0.9 });
+                    else {
+                        const px = j === 'rest' ? lay.end + 1 : x1 - 18, limit = (j === 'rest' ? SEC.rest.x1 - 22 : x1) + 2;   // sprites have a transparent pixel border
+                        if (px >= lay.end && px + 16 <= limit) draw(x, img(pp), px, oy + 30);
+                    }
                 });
             }
         });
-        draw(x, img('buildings/rift_gate.png'), W - 22, 4);
-        glow(x, (W - 14) * SC, 28 * SC, 60, '170,110,255', 0.22 + 0.1 * Math.sin(now / 300));
-        draw(x, img('effects/portal.png'), W - 22, 20, { alpha: 0.6 + 0.3 * Math.sin(now / 300) });
         let bx = 4;
         for (const k in D.BUILDINGS) { if (!S.bld(s, k)) continue; draw(x, img(D.BUILDINGS[k].sprite), bx, 2); bx += 17; }
-        // central campfire
-        const fx = W * 0.19;
-        drawFlame(x, fx, 34, now, 7);
-        camp.parts.campfire((fx + 8) * SC, 46 * SC, dt);
+        // campfire at the far side of the Rest corner, clear of the bed
+        const fx = SEC.rest.x1 - 22, fy = SEC.rest.oy + 34;
+        drawFlame(x, fx, fy, now, 7);
+        camp.parts.campfire((fx + 8) * SC, (fy + 12) * SC, dt);
         const atCamp = s.roster.filter(c => !RR.sim.isAway(s, c));
         const groups = {};
         for (const c of atCamp) { const j = RR.sim.jobUnlocked(s, c.work) ? c.work : 'rest'; (groups[j] = groups[j] || []).push(c); }
@@ -841,19 +865,24 @@ RR.gfx = (function () {
             const st = STATIONS[j];
             if (st.b && !S.bld(s, st.b)) continue;
             if (j === 'forage' && !RR.sim.jobUnlocked(s, 'forage')) continue;
-            const sx = st.x * W;
-            draw(x, img(st.sprite), sx, 30);
-            (st.extra || []).forEach((e, i) => draw(x, img(e), sx + 16 + i * 14, 26));
+            const { x0, x1, w: sw, mid, oy } = SEC[j];
+            const { sx, extras } = stationLayout(j, SEC[j], (s.campFloors || {})[j] || 0);
+            draw(x, img(st.sprite), sx, oy + 30);
+            extras.forEach((e, i) => draw(x, img(e), sx + 16 + i * 14, oy + 26));
             const busy = (groups[j] || []).length > 0;
             // station effects while someone works there
-            if (busy && j === 'smith') { glow(x, (sx + 30) * SC, 34 * SC, 40, '255,130,40', 0.25 + 0.1 * Math.sin(now / 80)); if (Math.random() < 4 * dt) for (let i = 0; i < 4; i++) camp.parts.add({ kind: 'sq', x: (sx + 8) * SC, y: 32 * SC, vx: (Math.random() - 0.5) * 80, vy: -40 - Math.random() * 40, life: 350, color: Math.random() < 0.5 ? '#ffdd55' : '#ff8822', size: 3, alpha: 1 }); }
-            if (busy && j === 'alchemy' && Math.random() < 3 * dt) camp.parts.add({ kind: 'sq', x: (sx + 5 + Math.random() * 6) * SC, y: 31 * SC, vx: (Math.random() - 0.5) * 6, vy: -18 - Math.random() * 10, life: 900, color: Math.random() < 0.5 ? '#88ff88' : '#c9a0ff', size: 3, alpha: 0.8 });
-            if (j === 'study') { const cx = (sx + 16 + 14 + 8) * SC; camp.parts.candle(cx, 28 * SC, dt); glow(x, cx, 30 * SC, 30, '255,190,90', 0.22); }
-            if (busy && j === 'forage' && Math.random() < 1.2 * dt) camp.parts.add({ kind: 'sq', x: (sx + Math.random() * 30) * SC, y: 28 * SC, vx: 10, vy: 12, life: 1500, color: '#7cc850', size: 3, alpha: 0.8 });
+            if (busy && j === 'smith') { glow(x, (sx + 30) * SC, (oy + 34) * SC, 40, '255,130,40', 0.25 + 0.1 * Math.sin(now / 80)); if (Math.random() < 4 * dt) for (let i = 0; i < 4; i++) camp.parts.add({ kind: 'sq', x: (sx + 8) * SC, y: (oy + 32) * SC, vx: (Math.random() - 0.5) * 80, vy: -40 - Math.random() * 40, life: 350, color: Math.random() < 0.5 ? '#ffdd55' : '#ff8822', size: 3, alpha: 1 }); }
+            if (busy && j === 'alchemy' && Math.random() < 3 * dt) camp.parts.add({ kind: 'sq', x: (sx + 5 + Math.random() * 6) * SC, y: (oy + 31) * SC, vx: (Math.random() - 0.5) * 6, vy: -18 - Math.random() * 10, life: 900, color: Math.random() < 0.5 ? '#88ff88' : '#c9a0ff', size: 3, alpha: 0.8 });
+            if (j === 'study' && extras.length > 1) { const cx = (sx + 16 + 14 + 8) * SC; camp.parts.candle(cx, (oy + 28) * SC, dt); glow(x, cx, (oy + 30) * SC, 30, '255,190,90', 0.22); }
+            if (busy && j === 'forage' && Math.random() < 1.2 * dt) camp.parts.add({ kind: 'sq', x: (sx + Math.random() * Math.min(30, sw - 10)) * SC, y: (oy + 28) * SC, vx: 10, vy: 12, life: 1500, color: '#7cc850', size: 3, alpha: 0.8 });
             x.font = `12px 'Pixelify Sans', monospace`; x.textAlign = 'center'; x.fillStyle = 'rgba(0,0,0,0.6)';
-            x.fillRect((sx - 6) * SC, 57 * SC, 40 * SC, 6 * SC);
-            x.fillStyle = '#e8dcb0'; x.fillText(D.JOBS[j].name, (sx + 14) * SC, 62 * SC);
-            (groups[j] || []).forEach((c, i) => actors.push({ c, j, px: sx - 8 + (i % 4) * 11 + (Math.floor(i / 4) % 2) * 5, py: 38 + Math.floor(i / 4) * 7 }));
+            const lw = Math.min(40, sw - 4);
+            x.fillRect((mid - lw / 2) * SC, (oy + 57) * SC, lw * SC, 6 * SC);
+            x.fillStyle = '#e8dcb0'; x.fillText(D.JOBS[j].name, mid * SC, (oy + 62) * SC);
+            // Workers stand in up to 4 columns; in Rest they keep clear of the campfire on the right.
+            const ax = Math.max(x0 + 2, sx - 8), room = (j === 'rest' ? fx : x1) - ax;
+            const cols = U.clamp(Math.floor((room - 16) / 11) + 1, 2, 4);
+            (groups[j] || []).forEach((c, i) => actors.push({ c, j, px: ax + (i % cols) * 11 + (Math.floor(i / cols) % 2) * 5, py: oy + 38 + Math.min(2, Math.floor(i / cols)) * 6 }));
         }
         actors.sort((a, b) => a.py - b.py);
         for (const { c, j, px, py } of actors) {

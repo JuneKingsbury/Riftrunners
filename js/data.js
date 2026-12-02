@@ -275,8 +275,8 @@ RR.data = (function () {
     const CAMP_SECTIONS = {
         rest:    { name: 'Bunks', needs: null, floors: ['floors/gravel_path.png', 'floors/wood_floor.png', 'floors/wood_floor.png'], wall: 'buildings/wood_wall.png', props: ['buildings/rug.png', 'buildings/personal_chest.png'], mult: 1 },
         forage:  { name: 'Garden', needs: 'herb_garden', floors: ['floors/gravel_path.png', 'floors/brick_path.png', 'floors/verdant_floor.png'], wall: 'buildings/fence.png', props: ['buildings/crate.png'], mult: 1 },
-        smith:   { name: 'Smithy', needs: 'forge', floors: ['floors/gravel_path.png', 'floors/stone_floor.png', 'floors/brick_floor.png'], wall: 'buildings/stone_wall.png', props: ['buildings/material_shelf.png', 'buildings/torch.png'], mult: 1.3 },
-        alchemy: { name: 'Laboratory', needs: 'alchemy_lab', floors: ['floors/gravel_path.png', 'floors/stone_floor.png', 'floors/ritual_chalk.png'], wall: 'buildings/brick_wall.png', props: ['buildings/shelf.png'], mult: 1.3 },
+        smith:   { name: 'Smithy', needs: 'forge', floors: ['floors/gravel_path.png', 'floors/stone_floor.png', 'floors/stone_floor.png'], wall: 'buildings/stone_wall.png', props: ['buildings/material_shelf.png', 'buildings/torch.png'], mult: 1.3 },
+        alchemy: { name: 'Laboratory', needs: 'alchemy_lab', floors: ['floors/gravel_path.png', 'floors/brick_floor.png', 'floors/brick_floor.png'], wall: 'buildings/brick_wall.png', props: ['buildings/shelf.png'], mult: 1.3 },
         study:   { name: 'Study Hall', needs: 'library', floors: ['floors/gravel_path.png', 'floors/wood_floor.png', 'floors/university_floor.png'], wall: 'buildings/university_wall.png', props: ['buildings/rug.png', 'buildings/torch.png'], mult: 1.5 },
     };
     const CAMP_TIERS = [

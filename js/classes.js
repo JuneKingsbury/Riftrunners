@@ -137,18 +137,17 @@ RR.cls = (function () {
     function promote(c, to) {
         if (!canPromote(c) || !cls(c.job).promotions.includes(to)) return false;
         c.origin = c.job; c.job = to;
-        if (c.build) c.build = (cls(to).builds[0] || {}).key || null;
         return true;
     }
-    // Follow the chosen build's steps ('ward' = learn, 'ward+' = rank up). Returns what it bought.
+    // Skill points are always spent automatically along each class's default build
+    // ('ward' = learn, 'ward+' = rank up). The only character choice is the promotion. Returns what it bought.
     function autoSpend(c) {
         const bought = [];
-        if (!c.autoSpend) return bought;
         for (let guard = 0; guard < 40; guard++) {
             if (spFree(c) <= 0) break;
             let did = false;
             for (const j of jobs(c)) {
-                const b = (cls(j).builds || []).find(x => x.key === c.builds?.[j]) || (cls(j).builds || [])[0];
+                const b = (cls(j).builds || [])[0];
                 const steps = b ? b.steps : Object.keys(cls(j).learnable || {});
                 for (const st of steps) {
                     const up = st.endsWith('+'), key = st.replace('+', '');
@@ -170,14 +169,11 @@ RR.cls = (function () {
         }
         return bought;
     }
-    // Keep each passive slot filled with something learned (the player can override).
+    // Each passive slot uses the newest skill learned for it, so a promotion's skills
+    // take over from the Tier 1 ones as soon as they're learned.
     function autoLoadout(c) {
         c.loadout = c.loadout || {};
-        for (const slot of ['reaction', 'support', 'movement']) {
-            const have = c.loadout[slot];
-            if (have && c.learned.includes(have)) continue;
-            c.loadout[slot] = c.learned.find(k => slotOf(k) === slot) || null;
-        }
+        for (const slot of ['reaction', 'support', 'movement']) c.loadout[slot] = c.learned.findLast(k => slotOf(k) === slot) || null;
     }
     function actions(c) { return c.learned.filter(k => slotOf(k) === 'action').map(k => rank(c, k) > 1 ? `${k}@${rank(c, k)}` : k); }
 
