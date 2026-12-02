@@ -1295,6 +1295,8 @@ RR.sim = (function () {
         if (s.persist.riftShards < cost) return 'Not enough Rift Shards.';
         s.persist.riftShards -= cost;
         s.persist.upgrades[key] = lv + 1;
+        // Start-of-run grants also pay out now, so buying mid-run isn't wasted until the next collapse.
+        if (key === 'c_headstart') { s.resources.gold += 500; s.resources.wood += 100; s.resources.stone += 100; }
         if (key === 'c_barracks') { s.projects.p_second_company = 'done'; s.projects.p_squad_4 = 'done'; while (s.parties.length < S.maxParties(s)) s.parties.push(S.makeParty(s, s.parties.length)); }
         return null;
     }

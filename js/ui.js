@@ -26,6 +26,10 @@ RR.ui = (function () {
     // Time Shards are a meta currency, not a resource, so they have no D.RESOURCES entry.
     function shardIcon(size = 16) { return `<img class="px" src="assets/items/chaos_shard.png" width="${size}" height="${size}" alt="⧗">`; }
     const SHARD_DESC = 'Earned while the game is closed (1 per offline second). Spend them to run the game faster.';
+    // Rift Shards: the permanent currency from Rift Collapse.
+    function riftIcon(size = 16) { return `<img class="px" src="assets/materials/abyss_sliver.png" width="${size}" height="${size}" alt="✧">`; }
+    const RIFT_DESC = 'Earned by collapsing the rift. They survive every collapse. Spend them on permanent upgrades in the Collapse tab.';
+    function collapseShown(s) { return S.proj(s, 'p_collapse_theory') || s.persist.collapses > 0 || s.persist.riftShards > 0; }
     function resName(k) { return D.RESOURCES[k]?.name || U.titleCase(k); }
     function costHtml(cost) {
         const s = st();
@@ -307,7 +311,7 @@ RR.ui = (function () {
             <button class="small ${slow ? 'on' : ''}" data-act="promptSlowdown" style="margin-top:6px;width:100%"${tip(slow
                 ? 'On: while an Opportunity is waiting, the game drops to 1× (no shards spent) and returns to your speed once you answer.\nClick to turn off.'
                 : 'Off: above 1×, Opportunities are answered automatically, the same way an ignored one would be (the safe choice, or the best one with Scrying Pool / Seasoned Instinct).\nClick to turn on.')}>${slow ? '⏸ Slow to 1× for choices' : '⏩ Auto-choose above 1×'}</button>`);
-        setHTML($('#mb-stats'), `<span class="gold"${tip(resTip('gold'))}>${icon('gold', 16)} ${U.fmt(s.resources.gold)}</span> <span class="blue"${tip('Time Shards\n' + SHARD_DESC)}>${shardIcon(16)} ${U.fmt(P.timeShards)}</span>${sp > 1 ? ` <span class="pill">${sp}×</span>` : ''}${s.buffs.length ? ` <span class="gold">✦ ${s.buffs[0].name}</span>` : ''}${s.opportunities.length ? ' <span class="badge-new" style="background:var(--gold)">!</span>' : ''} <button class="small" data-act="mute" style="margin-left:auto">${s.settings.muted ? '🔇' : '🔊'}</button>`);
+        setHTML($('#mb-stats'), `<span class="gold"${tip(resTip('gold'))}>${icon('gold', 16)} ${U.fmt(s.resources.gold)}</span> <span class="blue"${tip('Time Shards\n' + SHARD_DESC)}>${shardIcon(16)} ${U.fmt(P.timeShards)}</span>${collapseShown(s) ? ` <span class="accent"${tip('Rift Shards\n' + RIFT_DESC)}>${riftIcon(16)} ${U.fmt(P.riftShards)}</span>` : ''}${sp > 1 ? ` <span class="pill">${sp}×</span>` : ''}${s.buffs.length ? ` <span class="gold">✦ ${s.buffs[0].name}</span>` : ''}${s.opportunities.length ? ' <span class="badge-new" style="background:var(--gold)">!</span>' : ''} <button class="small" data-act="mute" style="margin-left:auto">${s.settings.muted ? '🔇' : '🔊'}</button>`);
         const wthr = s.weather && D.WEATHER[s.weather.key];
         const wHtml = wthr ? `<div class="buff weather"${tip(`Rift Weather: ${wthr.name}\n${wthr.desc}\nChanges in ${U.fmtTime(Math.max(0, s.weather.until - s.time))} of game time.\nNext: ${D.WEATHER[s.weather.next].name}: ${D.WEATHER[s.weather.next].desc}`)}><span>☁ ${wthr.name}</span><span>${U.fmtTime(Math.max(0, s.weather.until - s.time))}</span></div>` : '';
         setHTML($('#buffs'), wHtml + s.buffs.map(b => `<div class="buff"${tip(`${b.name}\n${({ frenzy: 'All loot and gold from every source is tripled (×3) while active.', haste: 'Parties walk between encounters twice as fast.' })[b.key] || D.CONTRACTS[b.key]?.desc || ''}\nEnds in ${Math.ceil(b.until - s.time)}s of game time.`)}><span>✦ ${b.name}</span><span>${Math.ceil(b.until - s.time)}s</span></div>`).join(''));
@@ -315,7 +319,7 @@ RR.ui = (function () {
         const now = s.time;
         if (!rateTrack.t || now - rateTrack.t > 30) { rateTrack.prev = Object.assign({}, s.stats.lifetime); rateTrack.prevT = rateTrack.t || now; rateTrack.t = now; }
         const span = Math.max(1, now - (rateTrack.prevT || now));
-        let html = '';
+        let html = collapseShown(s) ? `<div class="res"${tip('Rift Shards\n' + RIFT_DESC)}>${riftIcon(20)}<span>Rift Shards</span><span class="n accent">${U.fmt(P.riftShards)}</span><span class="rate"></span></div>` : '';
         for (const k of D.RESOURCE_ORDER) {
             const v = s.resources[k] || 0;
             if (v <= 0 && !(s.stats.lifetime[k] > 0)) continue;
@@ -616,7 +620,9 @@ RR.ui = (function () {
     }
     function beastPenHtml(s) {
         if (!M.beastsUnlocked(s)) return `<div class="section dim">🔒 Beast Pen: collapse the rift once to start taming pack animals and war beasts.</div>`;
-        let h = `<h3>Beast Pen</h3><p class="dim">Tamed beasts are yours for good: they survive every Rift Collapse. Assign them to companies from each lane's Beasts button.</p><div class="grid">`;
+        const tamed = Object.keys(s.persist.beasts || {}).length;
+        if (folded('beastPen')) return `<div class="section">${foldHead('beastPen', 'Beast Pen', `${tamed} tamed`)}</div>`;
+        let h = `<div class="section">${foldHead('beastPen', 'Beast Pen')}<p class="dim">Tamed beasts are yours for good: they survive every Rift Collapse. Assign them to companies from each lane's Beasts button.</p><div class="grid">`;
         for (const k in D.BEASTS) {
             const b = D.BEASTS[k], own = s.persist.beasts[k];
             const cost = own ? D.beastTrainCost(b, own.level) : b.cost, maxed = own && own.level >= D.BEAST_MAX_LEVEL;
@@ -625,7 +631,7 @@ RR.ui = (function () {
                 <div class="desc">${b.desc}${own ? `<br><span class="good">${beastLine(k)}</span><br><span class="dim">${where ? 'With ' + where.name : 'Unassigned'}</span>` : ''}</div>
                 ${maxed ? '' : costHtml(cost)}<button data-act="${own ? 'trainBeast' : 'tameBeast'}" data-k="${k}" ${maxed || !M.canAfford(s, cost) ? 'disabled' : ''}>${own ? (maxed ? 'Max level' : 'Train') : 'Tame'}</button></div>`;
         }
-        return h + `</div>`;
+        return h + `</div></div>`;
     }
 
     function tacticDoName(d) { return d.startsWith('skill:') ? `use ${K.ability(d.slice(6))?.name || d.slice(6)}` : (RR.combat.TACTIC_DO[d]?.name || d).toLowerCase(); }
@@ -1053,14 +1059,14 @@ ${U.fmt(h.g)} gold per hour`)}><rect x="${(X(h.t) - bw / 2).toFixed(1)}" y="${T}
             <p${tip(collapseTip(s))}>Collapse value: <b style="text-decoration:underline dotted;cursor:help">${M.collapseValue(s)}</b> (best so far ${P.bestCollapseValue || 0}). It grows with the highest tier you've cleared in each realm (weighted by realm difficulty), the bosses you've slain, and your lifetime gold.</p>
             <div class="row-flex"><span style="font-size:18px">Collapse now for <b class="accent">+${gain}</b> Rift Shards</span>
             <button class="primary" data-act="collapse" ${gain > 0 ? '' : 'disabled'}>Collapse the Rift</button></div></div>
-            <h3>Rift Shards: <span class="accent">${P.riftShards}</span> <span class="dim">(lifetime ${P.lifetimeShards}, collapses ${P.collapses})</span></h3><div class="grid">`;
+            <h3${tip(RIFT_DESC)}>${riftIcon(16)} Rift Shards: <span class="accent">${P.riftShards}</span> <span class="dim">(lifetime ${P.lifetimeShards}, collapses ${P.collapses})</span></h3><div class="grid">`;
         for (const k in D.COLLAPSE_UPGRADES) {
             const u = D.COLLAPSE_UPGRADES[k];
             const lv = S.up(s, k);
             const maxed = lv >= u.max;
             html += `<div class="card"><div class="head"><span class="nm accent">${u.name}</span><span class="lv">${lv}/${u.max}</span></div>
                 <div class="desc">${u.desc(Math.max(1, lv + (maxed ? 0 : 1)))}${lv ? `<br><span class="good">Now: ${u.desc(lv)}</span>` : ''}</div>
-                <button class="primary" data-act="cup" data-k="${k}" ${maxed || P.riftShards < u.cost(lv) ? 'disabled' : ''}>${maxed ? 'Maxed' : `Buy (${u.cost(lv)} ✧)`}</button></div>`;
+                <button class="primary" data-act="cup" data-k="${k}" ${maxed || P.riftShards < u.cost(lv) ? 'disabled' : ''}>${maxed ? 'Maxed' : `Buy (${u.cost(lv)} ${riftIcon(12)})`}</button></div>`;
         }
         return html + `</div>`;
     }
