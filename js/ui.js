@@ -23,6 +23,9 @@ RR.ui = (function () {
 
     // ── Small render helpers ─────────────────────────────────────────────────
     function icon(res, size = 16) { return `<img class="px" src="assets/${D.RESOURCES[res].icon}" width="${size}" height="${size}" alt="">`; }
+    // Time Shards are a meta currency, not a resource, so they have no D.RESOURCES entry.
+    function shardIcon(size = 16) { return `<img class="px" src="assets/items/chaos_shard.png" width="${size}" height="${size}" alt="⧗">`; }
+    const SHARD_DESC = 'Earned while the game is closed (1 per offline second). Spend them to run the game faster.';
     function resName(k) { return D.RESOURCES[k]?.name || U.titleCase(k); }
     function costHtml(cost) {
         const s = st();
@@ -296,7 +299,7 @@ RR.ui = (function () {
         const cap = S.shardCap(s);
         const slow = s.settings.promptSlowdown !== false;
         setHTML($('#time-panel'), `
-            <h3 style="display:flex;justify-content:space-between"><span data-tip="Earned while the game is closed (1 per offline second). Spend them to run the game faster.">⧗ Time Shards</span><button class="small" data-act="mute"${tip(s.settings.muted ? 'Sound is muted. Click to unmute.' : 'Mute music and sound. Volumes are in Settings.')}>${s.settings.muted ? '🔇' : '🔊'}</button></h3>
+            <h3 style="display:flex;justify-content:space-between"><span${tip(SHARD_DESC)}>${shardIcon(16)} Time Shards</span><button class="small" data-act="mute"${tip(s.settings.muted ? 'Sound is muted. Click to unmute.' : 'Mute music and sound. Volumes are in Settings.')}>${s.settings.muted ? '🔇' : '🔊'}</button></h3>
             <div class="shards"><span class="n">${U.fmt(P.timeShards)}</span><span class="dim">/ ${U.fmt(cap)}</span></div>
             <div class="speeds">${speeds.map(v => `<button class="small ${sp === v ? 'on' : ''}" data-act="speed" data-v="${v}"${tip(v === 1 ? 'Normal speed. Costs nothing.' : `Run the whole game ${v}× faster.\nCosts ${RR.main.shardCost(v)} Time Shard${RR.main.shardCost(v) > 1 ? 's' : ''} per real second\n(${U.fmtTime(P.timeShards / RR.main.shardCost(v))} at your current bank).`)} ${v > 1 && P.timeShards <= 0 && !RR.main.dev ? 'disabled' : ''}>${v}×</button>`).join('')}</div>
             <div class="info">${RR.main.promptHold ? `<span class="gold">Held at 1× until you answer the Opportunity.</span> No shards spent.`
@@ -304,7 +307,7 @@ RR.ui = (function () {
             <button class="small ${slow ? 'on' : ''}" data-act="promptSlowdown" style="margin-top:6px;width:100%"${tip(slow
                 ? 'On: while an Opportunity is waiting, the game drops to 1× (no shards spent) and returns to your speed once you answer.\nClick to turn off.'
                 : 'Off: above 1×, Opportunities are answered automatically, the same way an ignored one would be (the safe choice, or the best one with Scrying Pool / Seasoned Instinct).\nClick to turn on.')}>${slow ? '⏸ Slow to 1× for choices' : '⏩ Auto-choose above 1×'}</button>`);
-        setHTML($('#mb-stats'), `<span class="gold">${icon('gold', 16)} ${U.fmt(s.resources.gold)}</span> <span class="blue"${tip('Time Shards')}>⧗ ${U.fmt(P.timeShards)}</span>${sp > 1 ? ` <span class="pill">${sp}×</span>` : ''}${s.buffs.length ? ` <span class="gold">✦ ${s.buffs[0].name}</span>` : ''}${s.opportunities.length ? ' <span class="badge-new" style="background:var(--gold)">!</span>' : ''} <button class="small" data-act="mute" style="margin-left:auto">${s.settings.muted ? '🔇' : '🔊'}</button>`);
+        setHTML($('#mb-stats'), `<span class="gold"${tip(resTip('gold'))}>${icon('gold', 16)} ${U.fmt(s.resources.gold)}</span> <span class="blue"${tip('Time Shards\n' + SHARD_DESC)}>${shardIcon(16)} ${U.fmt(P.timeShards)}</span>${sp > 1 ? ` <span class="pill">${sp}×</span>` : ''}${s.buffs.length ? ` <span class="gold">✦ ${s.buffs[0].name}</span>` : ''}${s.opportunities.length ? ' <span class="badge-new" style="background:var(--gold)">!</span>' : ''} <button class="small" data-act="mute" style="margin-left:auto">${s.settings.muted ? '🔇' : '🔊'}</button>`);
         const wthr = s.weather && D.WEATHER[s.weather.key];
         const wHtml = wthr ? `<div class="buff weather"${tip(`Rift Weather: ${wthr.name}\n${wthr.desc}\nChanges in ${U.fmtTime(Math.max(0, s.weather.until - s.time))} of game time.\nNext: ${D.WEATHER[s.weather.next].name}: ${D.WEATHER[s.weather.next].desc}`)}><span>☁ ${wthr.name}</span><span>${U.fmtTime(Math.max(0, s.weather.until - s.time))}</span></div>` : '';
         setHTML($('#buffs'), wHtml + s.buffs.map(b => `<div class="buff"${tip(`${b.name}\n${({ frenzy: 'All loot and gold from every source is tripled (×3) while active.', haste: 'Parties walk between encounters twice as fast.' })[b.key] || D.CONTRACTS[b.key]?.desc || ''}\nEnds in ${Math.ceil(b.until - s.time)}s of game time.`)}><span>✦ ${b.name}</span><span>${Math.ceil(b.until - s.time)}s</span></div>`).join(''));

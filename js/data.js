@@ -47,15 +47,17 @@ RR.data = (function () {
     const ACT_MODS = { 1: { maxHp: -4, atk: -1 }, 2: { maxHp: 17, atk: 4, def: 2, mat: 4, mdf: 2 }, 3: { maxHp: 36, atk: 8, def: 4, mat: 8, mdf: 4, spd: 1 }, 4: { maxHp: 55, atk: 12, def: 6, mat: 12, mdf: 6, spd: 1 } };
 
     // Lane dressing per chain (Rifthold decoration sprites + ambient particles).
+    // deco stands on the floor rows. wall holds only things that can hang on or grow out of the
+    // back wall (torches, banners, candles, crystal shards). A chain with no wall list leaves it bare.
     const CHAIN_VIS = {
         scouting:  { deco: ['resources/tree.png', 'buildings/bramble.png', 'buildings/tall_grass.png', 'buildings/wildflowers.png', 'buildings/fern.png'], particle: null },
         verdant:   { deco: ['buildings/fern.png', 'buildings/mushroom_cluster.png', 'buildings/tall_grass.png', 'buildings/bog_mushrooms.png', 'resources/tree_swamp.png'], particle: 'spore' },
-        crystal:   { deco: ['buildings/glowstone.png', 'resources/runite_ore.png', 'buildings/mana_crystal.png', 'resources/iron_ore.png'], particle: 'sparkle' },
-        arcane:    { deco: ['buildings/bookcase.png', 'buildings/candle.png', 'buildings/desk.png', 'buildings/scriptorium.png', 'buildings/podium.png'], particle: 'mote' },
-        shadow:    { deco: ['buildings/void_nexus.png', 'resources/runite_ore_red_rock.png', 'buildings/lichen_patch.png', 'buildings/candle.png'], particle: 'void' },
-        void_pact: { deco: ['buildings/void_nexus.png', 'buildings/void_turret.png', 'buildings/candle.png', 'buildings/arcane_core.png'], particle: 'void' },
-        kingdom:   { deco: ['buildings/statue.png', 'buildings/torch.png', 'buildings/weapon_rack.png', 'buildings/town_hall_banner.png', 'buildings/crate.png'], particle: null },
-        chaos:     { deco: ['buildings/ritual_core.png', 'buildings/glowstone.png', 'buildings/void_nexus.png', 'buildings/mana_relay.png'], particle: 'chaos' },
+        crystal:   { deco: ['buildings/glowstone.png', 'resources/runite_ore.png', 'buildings/mana_crystal.png', 'resources/iron_ore.png'], wall: ['buildings/glowstone.png', 'buildings/mana_crystal.png'], particle: 'sparkle' },
+        arcane:    { deco: ['buildings/bookcase.png', 'buildings/candle.png', 'buildings/desk.png', 'buildings/scriptorium.png', 'buildings/podium.png'], wall: ['buildings/candle.png'], particle: 'mote' },
+        shadow:    { deco: ['buildings/void_nexus.png', 'resources/runite_ore_red_rock.png', 'buildings/lichen_patch.png', 'buildings/candle.png'], wall: ['buildings/candle.png'], particle: 'void' },
+        void_pact: { deco: ['buildings/void_nexus.png', 'buildings/void_turret.png', 'buildings/candle.png', 'buildings/arcane_core.png'], wall: ['buildings/candle.png'], particle: 'void' },
+        kingdom:   { deco: ['buildings/statue.png', 'buildings/weapon_rack.png', 'buildings/crate.png'], wall: ['buildings/torch.png', 'buildings/town_hall_banner.png'], particle: null },
+        chaos:     { deco: ['buildings/ritual_core.png', 'buildings/glowstone.png', 'buildings/void_nexus.png', 'buildings/mana_relay.png'], wall: ['buildings/glowstone.png'], particle: 'chaos' },
     };
     // Extra loot so every chain feeds the camp economy (Rifthold tables lack ore/herbs).
     const CHAIN_LOOT = {
@@ -107,7 +109,7 @@ RR.data = (function () {
             vis: {
                 sky: r.look?.sky || '#151515', look: r.look?.blocks || null,
                 wall: 'buildings/' + r.vis.wall + '.png', floor: 'floors/' + r.vis.floor + '.png',
-                deco: vis.deco, particle: vis.particle,
+                deco: vis.deco, wallDeco: vis.wall || [], particle: vis.particle,
             },
         };
     }

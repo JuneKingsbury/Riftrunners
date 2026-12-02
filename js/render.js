@@ -71,7 +71,7 @@ RR.gfx = (function () {
         for (const k of RR.content.sprites) if (k.startsWith('enemy_') || k.startsWith('boss_')) paths.add('entities/' + k + '.png');
         for (const k in D.REALMS) {
             const v = D.REALMS[k].vis; paths.add(v.floor); paths.add(v.wall); if (v.ground) paths.add(v.ground);
-            v.deco.forEach(d => paths.add(d));
+            v.deco.concat(v.wallDeco).forEach(d => paths.add(d));
             if (D.REALMS[k].boss) D.REALMS[k].boss.phases.forEach(ph => paths.add('entities/' + ph.sprite + '.png'));
         }
         ['effects/hit.png', 'effects/slash.png', 'effects/death.png', 'effects/loot.png', 'effects/danger.png', 'effects/portal.png', 'effects/summon_sparkle.png',
@@ -472,10 +472,12 @@ RR.gfx = (function () {
                 draw(x, lookTile(realm, 'floor', hash(tx * 7)), sx, 16);
                 draw(x, lookTile(realm, hash(tx * 29) < 0.12 ? 'dirt' : 'floor', hash(tx * 13)), sx, 32);
                 const h = hash(tx + run.realm.length * 31);
-                if (h < 0.45) {
-                    const deco = realm.vis.deco[Math.floor(hash(tx * 3) * realm.vis.deco.length)];
-                    const dy = h < 0.2 ? 1 : 30;
-                    if (dy === 1) draw(x, img(deco), sx, dy);
+                // Wall slots draw only from the chain's wall-safe list, so tables and trees never hang on a wall.
+                const onWall = h < 0.2, pool = onWall ? realm.vis.wallDeco : realm.vis.deco;
+                if (h < 0.45 && pool.length) {
+                    const deco = pool[Math.floor(hash(tx * 3) * pool.length)];
+                    const dy = onWall ? 1 : 30;
+                    if (onWall) draw(x, img(deco), sx, dy);
                     else props.push({ foot: dy + 16, draw: () => draw(x, img(deco), sx, dy, { alpha: 0.9 }) });
                     lights.push({ deco, sx, dy, tx });
                 }
