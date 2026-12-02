@@ -66,6 +66,15 @@ Runs average 35–45 s, about 25–60% of which is combat.
 - **Camp works** (`CAMP_SECTIONS`): each station gets gravel → floors → walls (+5% job speed per step, Bunks +8% rest recovery). They're drawn in the camp scene and reset with a collapse.
 - **QoL**: Forge recipe tiers can be collapsed, the Tavern sits below Adventurers, and you can enchant/reroll/inscribe from the Roster gear picker. On touch, tooltips are pinned to the tapped element for 6 s: info chips show on tap, buttons on press-and-hold.
 
+## Collapse tree: the Rift Scar (Dec 2026)
+`COLLAPSE_UPGRADES` is now a radial tree drawn as an SVG in the Collapse tab. Old upgrade keys are unchanged, so saves carry over.
+- **Branches**: one per chain, radiating from the Breach. Ring 1 is open from the first collapse, ring 2 needs its ring 1 parent. The Unraveling branch wakes once the Kingdom boss is slain.
+- **Keystones** (ring 3, ◆): rule-changers with a downside, opened by slaying that chain's boss in any run (bestiary). The Frontier has no boss, so it opens at Wild Frontiers mastery 10. Only one keystone is attuned at a time (`persist.keystone`), and you can switch once per run (`s.keystoneSwapped`) so a keystone can't be dropped right before its downside bites.
+- **Bridges**: one between each pair of neighbouring branches, needing a ring 2 node from each side.
+- **Resonance**: each branch with all regular nodes maxed gives +3% loot and damage.
+- Effects of the new nodes live in `treeMods()` in state.js and are folded into `mods()`.
+- Dev tools (Settings and Collapse tab, `?dev`): unlock Collapse, +20/+100/+1000 Rift Shards, open all keystones, max tree, refund tree, reset keystone swap, force collapse.
+
 ## Known rough edges
 - Combat balance has only been checked by the bot. Boss realms (Treant, Colossus) wall the bot for a while, which may be too harsh or just right. The bot doesn't use the expansion systems (beasts, tactics, contracts, rerolls) yet.
 - Late-game gold now has sinks, but their prices are first guesses.

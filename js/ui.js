@@ -1059,16 +1059,115 @@ ${U.fmt(h.g)} gold per hour`)}><rect x="${(X(h.t) - bw / 2).toFixed(1)}" y="${T}
             <p${tip(collapseTip(s))}>Collapse value: <b style="text-decoration:underline dotted;cursor:help">${M.collapseValue(s)}</b> (best so far ${P.bestCollapseValue || 0}). It grows with the highest tier you've cleared in each realm (weighted by realm difficulty), the bosses you've slain, and your lifetime gold.</p>
             <div class="row-flex"><span style="font-size:18px">Collapse now for <b class="accent">+${gain}</b> Rift Shards</span>
             <button class="primary" data-act="collapse" ${gain > 0 ? '' : 'disabled'}>Collapse the Rift</button></div></div>
-            <h3${tip(RIFT_DESC)}>${riftIcon(16)} Rift Shards: <span class="accent">${P.riftShards}</span> <span class="dim">(lifetime ${P.lifetimeShards}, collapses ${P.collapses})</span></h3><div class="grid">`;
-        for (const k in D.COLLAPSE_UPGRADES) {
-            const u = D.COLLAPSE_UPGRADES[k];
-            const lv = S.up(s, k);
-            const maxed = lv >= u.max;
-            html += `<div class="card"><div class="head"><span class="nm accent">${u.name}</span><span class="lv">${lv}/${u.max}</span></div>
-                <div class="desc">${u.desc(Math.max(1, lv + (maxed ? 0 : 1)))}${lv ? `<br><span class="good">Now: ${u.desc(lv)}</span>` : ''}</div>
-                <button class="primary" data-act="cup" data-k="${k}" ${maxed || P.riftShards < u.cost(lv) ? 'disabled' : ''}>${maxed ? 'Maxed' : `Buy (${u.cost(lv)} ${riftIcon(12)})`}</button></div>`;
+            <h3${tip(RIFT_DESC)}>${riftIcon(16)} Rift Shards: <span class="accent">${P.riftShards}</span> <span class="dim">(lifetime ${P.lifetimeShards}, collapses ${P.collapses})</span></h3>`;
+        html += `<div class="scar-wrap">${scarSvg(s)}<div class="card scar-info">${scarInfo(s)}</div></div>`;
+        if (RR.main.dev) html += `<div class="card section"><h3>Dev: collapse tree</h3><div class="row-flex">${devCollapseButtons()}</div></div>`;
+        return html;
+    }
+    function devCollapseButtons() {
+        return [['collapseUnlock', 'Unlock Collapse'], ['rift', '+20 Rift Shards'], ['rift100', '+100 Rift Shards'], ['rift1000', '+1000 Rift Shards'], ['bosses', 'Open all keystones (bosses + mastery)'],
+            ['treeMax', 'Max whole tree'], ['treeRefund', 'Refund tree'], ['keySwap', 'Reset keystone swap'], ['forceCollapse', 'Force collapse (keep all)']]
+            .map(([k, t]) => `<button data-act="dev" data-k="${k}">${t}</button>`).join('');
+    }
+
+    // ── The Rift Scar: radial collapse tree ──
+    let scarSel = null;
+    const SCAR = { size: 800, c: 400, rings: [0, 95, 175, 262], bridgeR: 215 };
+    function scarAngle(u) {
+        if (u.kind === 'bridge') {
+            const [a, b] = u.between.map(ch => D.CHAIN_ORDER.indexOf(ch));
+            const mid = (b - a + 8) % 8 === 1 ? a + 0.5 : b + 0.5;     // between neighbours, wrapping chaos → frontier
+            return (mid * 45 - 90) * Math.PI / 180;
         }
-        return html + `</div>`;
+        return (D.CHAIN_ORDER.indexOf(u.branch) * 45 - 90 + (u.off || 0)) * Math.PI / 180;
+    }
+    function scarPos(key) {
+        if (key === 'center') return [SCAR.c, SCAR.c];
+        const u = D.COLLAPSE_UPGRADES[key], r = u.kind === 'bridge' ? SCAR.bridgeR : SCAR.rings[u.ring], a = scarAngle(u);
+        return [SCAR.c + r * Math.cos(a), SCAR.c + r * Math.sin(a)];
+    }
+    function scarParents(key) { const u = D.COLLAPSE_UPGRADES[key]; return u.requires?.length ? u.requires : ['center']; }
+    function scarColor(key) { const u = D.COLLAPSE_UPGRADES[key]; return u.kind === 'bridge' ? '#d8c8ff' : D.CHAINS[u.branch].color; }
+    // Every edge on the way from a node back to the Breach, so the path to a keystone shows its full cost.
+    function scarAncestry(key) {
+        const edges = new Set();
+        const walk = k => { if (k === 'center' || !k) return; for (const p of scarParents(k)) { edges.add(p + '>' + k); walk(p); } };
+        walk(key);
+        return edges;
+    }
+    // A jagged crack between two points, jittered the same way every render.
+    function crack(a, b, seed) {
+        let h = 0; for (const ch of seed) h = (h * 31 + ch.charCodeAt(0)) | 0;
+        const rnd = () => { h = (h * 1103515245 + 12345) | 0; return ((h >>> 16) & 0x7fff) / 0x7fff - 0.5; };
+        const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy) || 1, nx = -dy / len, ny = dx / len;
+        const pts = [a];
+        for (const t of [0.33, 0.66]) { const j = rnd() * Math.min(18, len * 0.18); pts.push([a[0] + dx * t + nx * j, a[1] + dy * t + ny * j]); }
+        pts.push(b);
+        return pts.map(p => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ');
+    }
+    function scarNodeState(s, key) {
+        const u = D.COLLAPSE_UPGRADES[key], lv = S.up(s, key);
+        if (lv >= u.max) return 'maxed';
+        if (M.nodeLock(s, key)) return lv ? 'owned' : 'locked';
+        return s.persist.riftShards >= u.cost(lv) ? 'afford' : lv ? 'owned' : 'open';
+    }
+    function scarTip(s, key) {
+        const u = D.COLLAPSE_UPGRADES[key], lv = S.up(s, key), lock = M.nodeLock(s, key);
+        const kind = u.kind === 'keystone' ? 'Keystone' : u.kind === 'bridge' ? 'Bridge' : D.CHAINS[u.branch].name;
+        return `${u.name} (${kind})  ${lv}/${u.max}\n${u.desc(Math.max(1, lv + (lv < u.max ? 1 : 0)))}` + (lv < u.max ? `\nCost: ${u.cost(lv)} Rift Shards` : '') + (lock && lv < u.max ? `\n🔒 ${lock}` : '');
+    }
+    function scarSvg(s) {
+        const keys = Object.keys(D.COLLAPSE_UPGRADES), anc = scarAncestry(scarSel), P = s.persist;
+        let edges = '', nodes = '', labels = '';
+        // Faint ring guides and branch names around the rim.
+        for (const r of SCAR.rings.slice(1)) edges += `<circle cx="${SCAR.c}" cy="${SCAR.c}" r="${r}" class="scar-ring"/>`;
+        D.CHAIN_ORDER.forEach((ch, i) => {
+            const a = (i * 45 - 90) * Math.PI / 180, r = SCAR.rings[3] + 40, lit = S.bossSlain(s, ch), cx = Math.cos(a);
+            // Side labels grow away from the centre so they never sit on a keystone.
+            const anchor = cx > 0.3 ? 'start' : cx < -0.3 ? 'end' : 'middle', dy = Math.sin(a) < -0.9 ? -4 : Math.sin(a) > 0.9 ? 14 : 6;
+            labels += `<text x="${(SCAR.c + r * cx).toFixed(1)}" y="${(SCAR.c + r * Math.sin(a) + dy).toFixed(1)}" text-anchor="${anchor}" class="scar-label" fill="${lit ? D.CHAINS[ch].color : '#5a5244'}"${tip(lit ? `${D.CHAINS[ch].name} is conquered: this branch's keystone can be bought.` : `${S.chainGateText(ch)} to open this branch's keystone.`)}>${D.CHAINS[ch].name}</text>`;
+        });
+        for (const k of keys) for (const p of scarParents(k)) {
+            const on = S.up(s, k) > 0, hot = anc.has(p + '>' + k);
+            edges += `<polyline points="${crack(scarPos(p), scarPos(k), p + k)}" class="scar-edge${on ? ' on' : ''}${hot ? ' hot' : ''}" stroke="${on || hot ? scarColor(k) : '#3a342b'}"/>`;
+        }
+        for (const k of keys) {
+            const u = D.COLLAPSE_UPGRADES[k], [x, y] = scarPos(k), st = scarNodeState(s, k), col = scarColor(k), lv = S.up(s, k);
+            const sel = scarSel === k ? ' sel' : '', att = u.kind === 'keystone' && P.keystone === k ? ' attuned' : '';
+            const fill = st === 'maxed' || st === 'owned' ? col : '#1c1a17', stroke = st === 'locked' ? '#4a4236' : col;
+            const shape = u.kind === 'keystone'
+                ? `<rect x="${(x - 17).toFixed(1)}" y="${(y - 17).toFixed(1)}" width="34" height="34" transform="rotate(45 ${x.toFixed(1)} ${y.toFixed(1)})" fill="${fill}" stroke="${stroke}"/>`
+                : `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${u.kind === 'bridge' ? 12 : 18}" fill="${fill}" fill-opacity="${st === 'owned' ? 0.55 : 1}" stroke="${stroke}"/>`;
+            const txt = st === 'locked' ? '🔒' : u.max > 1 ? `${lv}/${u.max}` : lv ? '✔' : '';
+            nodes += `<g class="scar-node ${st}${sel}${att}" data-act="scarNode" data-k="${k}"${tip(scarTip(s, k))}>${shape}<text x="${x.toFixed(1)}" y="${(y + 4).toFixed(1)}" class="scar-lv${st === 'maxed' || st === 'owned' ? ' dark' : ''}">${txt}</text></g>`;
+        }
+        const res = S.resonance(s);
+        nodes += `<g class="scar-node center${scarSel === 'center' ? ' sel' : ''}" data-act="scarNode" data-k="center"${tip('The Breach\nThe crack your first collapse left behind. Every branch grows from here.')}>
+            <circle cx="${SCAR.c}" cy="${SCAR.c}" r="32" fill="#2a1f3d" stroke="#b48cff"/><image href="assets/materials/abyss_sliver.png" x="${SCAR.c - 16}" y="${SCAR.c - 16}" width="32" height="32" class="px"/>
+            ${res ? `<text x="${SCAR.c}" y="${SCAR.c + 48}" class="scar-lv" fill="#ffd479">Resonance ${res}</text>` : ''}</g>`;
+        return `<svg class="scar" viewBox="0 0 ${SCAR.size} ${SCAR.size}" xmlns="http://www.w3.org/2000/svg">${edges}${labels}${nodes}</svg>`;
+    }
+    function scarInfo(s) {
+        const P = s.persist, res = S.resonance(s);
+        const resLine = `<p class="dim"${tip('A branch is mastered when every regular node in it is maxed (keystones not needed).')}>Resonance: <b class="gold">${res}</b> mastered branch${res === 1 ? '' : 'es'}, +${Math.round(res * D.RESONANCE.loot * 100)}% loot & +${Math.round(res * D.RESONANCE.dmg * 100)}% damage.</p>`;
+        const ksLine = `<p class="dim">Attuned keystone: <b class="gold">${P.keystone ? D.COLLAPSE_UPGRADES[P.keystone].name : 'none'}</b>${s.keystoneSwapped ? ' (switched this run)' : ''}</p>`;
+        if (!scarSel || !D.COLLAPSE_UPGRADES[scarSel]) {
+            return `<div class="head"><span class="nm accent">The Rift Scar</span></div><div class="desc">Every collapse widens the crack. Click a node to see it.<br><br>
+                ● Ring nodes open outward from the Breach.<br>◆ <b>Keystones</b> change the rules with a downside. Only one is attuned at a time, and you can switch once per run.<br>
+                • <b>Bridges</b> link neighbouring branches and need a node from each.<br>Keystones open once you've slain that chain's boss in any run (the Frontier, which has no boss, opens at realm mastery 10).</div>${resLine}${ksLine}`;
+        }
+        const k = scarSel, u = D.COLLAPSE_UPGRADES[k], lv = S.up(s, k), maxed = lv >= u.max, lock = M.nodeLock(s, k);
+        const kind = u.kind === 'keystone' ? 'Keystone' : u.kind === 'bridge' ? `Bridge: ${u.between.map(c => D.CHAINS[c].name).join(' ↔ ')}` : `${D.CHAINS[u.branch].name} branch, ring ${u.ring}`;
+        let h = `<div class="head"><span class="nm" style="color:${scarColor(k)}">${u.name}</span><span class="lv">${lv}/${u.max}</span></div>
+            <div class="dim" style="font-size:11px;margin-bottom:4px">${kind}</div>
+            <div class="desc">${maxed ? u.desc(lv) : u.desc(lv + 1)}${lv && !maxed ? `<br><span class="good">Now: ${u.desc(lv)}</span>` : ''}</div>`;
+        if (lock && !maxed) h += `<p class="bad" style="font-size:12px">🔒 ${lock}</p>`;
+        h += `<div class="row-flex"><button class="primary" data-act="cup" data-k="${k}" ${maxed || lock || P.riftShards < u.cost(lv) ? 'disabled' : ''}>${maxed ? (lv > 1 ? 'Maxed' : 'Owned') : `Buy (${u.cost(lv)} ${riftIcon(12)})`}</button>`;
+        if (u.kind === 'keystone' && lv) {
+            h += P.keystone === k ? `<button data-act="attune" data-k=""${tip('Turn this keystone off. Counts as your switch for this run.')} ${s.keystoneSwapped ? 'disabled' : ''}>Unattune</button>`
+                : `<button class="good" data-act="attune" data-k="${k}" ${P.keystone && s.keystoneSwapped ? 'disabled' : ''}${tip(P.keystone ? 'Switch to this keystone. You can switch once per run.' : 'Attune this keystone.')}>Attune</button>`;
+        }
+        return h + `</div>${resLine}${ksLine}`;
     }
 
     // Confirm dialog: pick which adventurers survive the collapse.
@@ -1121,7 +1220,8 @@ ${U.fmt(h.g)} gold per hour`)}><rect x="${(X(h.t) - bw / 2).toFixed(1)}" y="${T}
             <p class="dim">Played ${U.fmtTime(s.persist.totalPlaySeconds)} · ${s.stats.runs} runs · ${U.fmt(s.stats.kills)} kills · ${s.stats.glints} glints clicked</p></div>
             ${RR.main.dev ? `<div class="card section"><h3>Dev tools</h3><div class="row-flex">
                 <button data-act="dev" data-k="shards">+10k Time Shards</button><button data-act="dev" data-k="gold">+10k gold</button><button data-act="dev" data-k="mats">+500 all materials</button>
-                <button data-act="dev" data-k="glint">Spawn glint</button><button data-act="dev" data-k="levels">+10 levels all</button><button data-act="dev" data-k="unlock">Unlock all realms</button><button data-act="dev" data-k="rift">+20 Rift Shards</button></div></div>` : `<p class="dim"></p>`}`;
+                <button data-act="dev" data-k="glint">Spawn glint</button><button data-act="dev" data-k="levels">+10 levels all</button><button data-act="dev" data-k="unlock">Unlock all realms</button></div>
+                <h3 style="margin-top:10px">Collapse tree</h3><div class="row-flex">${devCollapseButtons()}</div></div>` : `<p class="dim"></p>`}`;
     }
 
     // Same layout as Rifthold's credits panel (Rifthold js/ui/changelog.js renderCreditsHTML).
@@ -1296,6 +1396,8 @@ ${U.fmt(h.g)} gold per hour`)}><rect x="${(X(h.t) - bw / 2).toFixed(1)}" y="${T}
             case 'collapseKeep': { const i = collapseKeep.indexOf(cid); if (i >= 0) collapseKeep.splice(i, 1); else if (collapseKeep.length < keepCap()) collapseKeep.push(cid); collapseModal(); return; }
             case 'collapseYes': { const ns = M.collapse(s, collapseKeep); RR.main.replaceState(ns); closeModal(); tab = 'collapse'; laneSig = ''; toast('The rift collapses… and reforms.', 'gold'); break; }
             case 'cup': err(M.buyCollapseUpgrade(s, d.k)); break;
+            case 'scarNode': scarSel = scarSel === d.k ? null : d.k; break;
+            case 'attune': err(M.attuneKeystone(s, d.k || null)); break;
             case 'closeModal': closeModal(); break;
             case 'credits': modal(renderCredits()); return;
             case 'save': S.save(s); toast('Saved.'); break;
@@ -1304,7 +1406,9 @@ ${U.fmt(h.g)} gold per hour`)}><rect x="${(X(h.t) - bw / 2).toFixed(1)}" y="${T}
             case 'importGo': try { RR.main.replaceState(S.importSave($('#import-box').value)); closeModal(); toast('Save imported.'); laneSig = ''; } catch (ex) { err('Invalid save string.'); } break;
             case 'hardReset': modal(`<h2>Hard reset?</h2><p class="bad">This wipes everything, including Rift Shards.</p><div class="row-flex"><button class="bad" data-act="hardResetYes">Wipe it all</button><button data-act="closeModal">Cancel</button></div>`); return;
             case 'hardResetYes': S.wipeSave(); RR.main.replaceState(S.newGame()); closeModal(); laneSig = ''; tab = 'expeditions'; setTimeout(startClassModal, 0); break;
-            case 'dev': RR.main.devAction(d.k); break;
+            case 'dev':
+                if (d.k === 'forceCollapse') { const ns = M.collapse(s, s.roster.map(c => c.id)); RR.main.replaceState(ns); tab = 'collapse'; laneSig = ''; toast('Dev: forced a collapse.', 'gold'); break; }
+                RR.main.devAction(d.k); break;
             case 'mute': s.settings.muted = !s.settings.muted; applyAudio(); break;
             case 'musicMode': s.settings.musicMode = d.k; break;
         }

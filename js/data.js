@@ -476,23 +476,63 @@ RR.data = (function () {
         second_wind:{ weight: 20, name: 'Second Wind', desc: 'All adventurers restore full stamina' },
         haste:      { weight: 10, name: 'Rift Haste', desc: 'Parties move ×2 speed for 45s', duration: 45 },
     };
+    // ── Collapse tree (the Rift Scar) ─────────────────────────────────────────
+    // One branch per chain radiates from the Breach at the centre. `ring` is the distance
+    // from the centre, `off` nudges a node sideways (degrees) when a ring holds two nodes.
+    // `requires`: nodes that need at least 1 level first. `boss`: a chain whose boss must
+    // have been slain (in any run, read from the bestiary) before the node can be bought.
+    // Keystones change the rules with a downside, and only one can be attuned at a time.
+    // Bridges sit between two neighbouring branches and need a node from each.
     const COLLAPSE_UPGRADES = {
-        c_strength:   { name: 'Echoing Strength', max: 10, cost: l => 1 + l * 2, desc: l => `+15% damage (${l * 15}%)` },
-        c_loot:       { name: 'Rift-Touched Loot', max: 10, cost: l => 1 + l * 2, desc: l => `+20% loot (${l * 20}%)` },
-        c_stamina:    { name: 'Deep Reserves', max: 5, cost: l => 2 + l * 2, desc: l => `+25% stamina recovery (${l * 25}%)` },
-        c_feet:       { name: 'Swift Feet', max: 5, cost: l => 2 + l * 3, desc: l => `−10% walking time (${l * 10}%)` },
-        c_headstart:  { name: 'Headstart', max: 3, cost: l => 3 + l * 3, desc: l => `Start with ${l * 500} gold, ${l * 100} wood & stone` },
-        c_memory:     { name: 'Veteran Memory', max: 5, cost: l => 4 + l * 4, desc: l => `Adventurers keep ${l * 10}% of their combat XP` },
-        c_automation: { name: 'Standing Orders', max: 1, cost: () => 6, desc: () => 'Keep Field Medic, Forward March & Quartermaster after collapsing' },
-        c_instinct:   { name: 'Seasoned Instinct', max: 1, cost: () => 5, desc: () => 'Ignored Opportunities always resolve to the best choice' },
-        c_timesiphon: { name: 'Time Siphon', max: 3, cost: l => 3 + l * 3, desc: l => `+50% Time Shard cap & +20% offline rate (${l})` },
-        c_glint:      { name: 'Glint Magnet', max: 3, cost: l => 2 + l * 3, desc: l => `Glints appear +25% more often (${l * 25}%)` },
-        c_barracks:   { name: 'Rift Barracks', max: 1, cost: () => 8, desc: () => 'Start each run with Second Company & Squad Drills' },
+        // Frontier: travel & stamina
+        c_feet:       { branch: 'scouting', ring: 1, name: 'Swift Feet', max: 5, cost: l => 2 + l * 3, desc: l => `−10% walking time (${l * 10}%)` },
+        c_stamina:    { branch: 'scouting', ring: 2, requires: ['c_feet'], name: 'Deep Reserves', max: 5, cost: l => 2 + l * 2, desc: l => `+25% stamina recovery (${l * 25}%)` },
+        k_forced_march: { branch: 'scouting', ring: 3, kind: 'keystone', requires: ['c_stamina'], boss: 'scouting', name: 'Forced March', max: 1, cost: () => 15, desc: () => '−35% walking time, but −30% stamina recovery' },
+        // Verdant: camp & economy
+        c_headstart:  { branch: 'verdant', ring: 1, name: 'Headstart', max: 3, cost: l => 3 + l * 3, desc: l => `Start with ${l * 500} gold, ${l * 100} wood & stone` },
+        c_greenthumb: { branch: 'verdant', ring: 2, requires: ['c_headstart'], name: 'Green Thumb', max: 5, cost: l => 3 + l * 3, desc: l => `+15% camp job speed: foraging, smithing, alchemy, study (${l * 15}%)` },
+        k_overgrowth: { branch: 'verdant', ring: 3, kind: 'keystone', requires: ['c_greenthumb'], boss: 'verdant', name: 'Overgrowth', max: 1, cost: () => 15, desc: () => '+75% camp job speed, but −25% combat XP' },
+        // Crystal: loot & trade
+        c_loot:       { branch: 'crystal', ring: 1, name: 'Rift-Touched Loot', max: 10, cost: l => 1 + l * 2, desc: l => `+20% loot (${l * 20}%)` },
+        c_appraiser:  { branch: 'crystal', ring: 2, requires: ['c_loot'], name: 'Rift Appraiser', max: 5, cost: l => 3 + l * 3, desc: l => `+10% sell price & +5% expedition gold (${l * 10}% / ${l * 5}%)` },
+        k_prism_hoard:{ branch: 'crystal', ring: 3, kind: 'keystone', requires: ['c_appraiser'], boss: 'crystal', name: 'Prism Hoard', max: 1, cost: () => 18, desc: () => '+60% loot, but the Market pays half for anything you sell' },
+        // Arcane: skills & study
+        c_memory:     { branch: 'arcane', ring: 1, name: 'Veteran Memory', max: 5, cost: l => 4 + l * 4, desc: l => `Adventurers keep ${l * 10}% of their combat XP` },
+        c_lucid:      { branch: 'arcane', ring: 2, requires: ['c_memory'], name: 'Lucid Study', max: 5, cost: l => 4 + l * 3, desc: l => `+10% combat XP & +5% magic power (${l * 10}% / ${l * 5}%)` },
+        k_scholars_oath: { branch: 'arcane', ring: 3, kind: 'keystone', requires: ['c_lucid'], boss: 'arcane', name: "Scholar's Oath", max: 1, cost: () => 20, desc: () => '+75% combat XP, but −20% loot' },
+        // Abyss: raw combat
+        c_strength:   { branch: 'shadow', ring: 1, name: 'Echoing Strength', max: 10, cost: l => 1 + l * 2, desc: l => `+15% damage (${l * 15}%)` },
+        c_wellspring: { branch: 'shadow', ring: 2, requires: ['c_strength'], name: 'Abyssal Wellspring', max: 5, cost: l => 3 + l * 3, desc: l => `+20% mana regeneration (${l * 20}%)` },
+        k_glass_company: { branch: 'shadow', ring: 3, kind: 'keystone', requires: ['c_wellspring'], boss: 'shadow', name: 'Glass Company', max: 1, cost: () => 22, desc: () => '+60% damage, but companies carry 2 fewer potions' },
+        // Void Pact: time & glints
+        c_glint:      { branch: 'void_pact', ring: 1, name: 'Glint Magnet', max: 3, cost: l => 2 + l * 3, desc: l => `Glints appear +25% more often (${l * 25}%)` },
+        c_timesiphon: { branch: 'void_pact', ring: 2, requires: ['c_glint'], name: 'Time Siphon', max: 3, cost: l => 3 + l * 3, desc: l => `+50% Time Shard cap & +20% offline rate (${l})` },
+        k_borrowed_time: { branch: 'void_pact', ring: 3, kind: 'keystone', requires: ['c_timesiphon'], boss: 'void_pact', name: 'Borrowed Time', max: 1, cost: () => 25, desc: () => 'Time Shard cap ×2 and +50% offline rate, but glints appear half as often' },
+        // Kingdom: command & automation
+        c_instinct:   { branch: 'kingdom', ring: 1, name: 'Seasoned Instinct', max: 1, cost: () => 5, desc: () => 'Ignored Opportunities always resolve to the best choice' },
+        c_automation: { branch: 'kingdom', ring: 2, off: -9, requires: ['c_instinct'], name: 'Standing Orders', max: 1, cost: () => 6, desc: () => 'Keep Field Medic, Forward March & Quartermaster after collapsing' },
+        c_barracks:   { branch: 'kingdom', ring: 2, off: 9, requires: ['c_instinct'], name: 'Rift Barracks', max: 1, cost: () => 8, desc: () => 'Start each run with Second Company & Squad Drills' },
+        k_mercenary_crown: { branch: 'kingdom', ring: 3, kind: 'keystone', requires: ['c_barracks'], boss: 'kingdom', name: 'Mercenary Crown', max: 1, cost: () => 28, desc: () => 'Start each run with Third Company, but −20% expedition gold' },
+        // Unraveling: chaos & risk (the whole branch wakes once the Kingdom falls)
+        c_dividend:   { branch: 'chaos', ring: 1, boss: 'kingdom', name: 'Chaos Dividend', max: 5, cost: l => 5 + l * 4, desc: l => `+6% loot & +6% expedition gold (${l * 6}%)` },
+        c_entropy:    { branch: 'chaos', ring: 2, requires: ['c_dividend'], boss: 'kingdom', name: 'Entropy Engine', max: 5, cost: l => 6 + l * 4, desc: l => `+5% damage, loot and combat XP (${l * 5}%)` },
+        k_rift_gambit:{ branch: 'chaos', ring: 3, kind: 'keystone', requires: ['c_entropy'], boss: 'chaos', name: 'Rift Gambit', max: 1, cost: () => 35, desc: () => '+50% loot & expedition gold, but −40% stamina recovery and +20% walking time' },
+        // Bridges between neighbouring branches
+        b_trail_rations: { kind: 'bridge', between: ['scouting', 'verdant'], requires: ['c_stamina', 'c_greenthumb'], name: 'Trail Rations', max: 1, cost: () => 10, desc: () => '+1 potion carry for every company' },
+        b_prospector: { kind: 'bridge', between: ['verdant', 'crystal'], requires: ['c_greenthumb', 'c_appraiser'], name: "Prospector's Camp", max: 1, cost: () => 10, desc: () => '+25% foraging & smithing speed' },
+        b_runic_appraisal: { kind: 'bridge', between: ['crystal', 'arcane'], requires: ['c_appraiser', 'c_lucid'], name: 'Runic Appraisal', max: 1, cost: () => 12, desc: () => '+15% loot & +15% combat XP' },
+        b_spellblood: { kind: 'bridge', between: ['arcane', 'shadow'], requires: ['c_lucid', 'c_wellspring'], name: 'Spellblood', max: 1, cost: () => 12, desc: () => '+20% magic power' },
+        b_grave_clock:{ kind: 'bridge', between: ['shadow', 'void_pact'], requires: ['c_wellspring', 'c_timesiphon'], name: 'Grave Clock', max: 1, cost: () => 12, desc: () => '+30% stamina recovery & +10% damage' },
+        b_chronicler: { kind: 'bridge', between: ['void_pact', 'kingdom'], requires: ['c_timesiphon', 'c_automation'], name: 'Royal Chronicler', max: 1, cost: () => 12, desc: () => '+25% offline rate & glints appear +15% more often' },
+        b_mad_court:  { kind: 'bridge', between: ['kingdom', 'chaos'], requires: ['c_barracks', 'c_entropy'], name: "Mad King's Court", max: 1, cost: () => 15, desc: () => '+15% expedition gold & +15% sell price' },
+        b_wild_paths: { kind: 'bridge', between: ['chaos', 'scouting'], requires: ['c_entropy', 'c_stamina'], name: 'Wild Paths', max: 1, cost: () => 15, desc: () => '−10% walking time & +10% loot' },
     };
+    // Resonance: each branch with every regular node maxed gives this to everything.
+    const RESONANCE = { loot: 0.03, dmg: 0.03 };
 
     return {
         RESOURCES, RESOURCE_ORDER, CHAINS, CHAIN_ORDER, ACT_MODS, REALMS, REALM_ORDER, MAX_TIER, tierMods, PRESSURE, DROPS, RARITY_BY_ACT, RELIC_BY_SOURCE,
         RECIPES, TIER_REQ, itemPower, itemTier, enchantCost, MAX_ENCHANT, GEAR_AFFIXES, AFFIX_COUNT, rerollCost, INSCRIBE_COST, BUY_MULT, CONTRACTS, TOME_INSIGHT_COST, TOME_LORE_COST, TRAITS, APPLICANT_REROLL, JOBS, POTIONS, BUILDINGS, PROJECTS, OPPORTUNITIES, REALM_EVENTS,
-        CAMP_SECTIONS, CAMP_TIERS, campTierCost, ACHIEVEMENTS, BEASTS, BEAST_MAX_LEVEL, beastTrainCost, WEATHER, DAY_LENGTH, GLINTS, COLLAPSE_UPGRADES, maxTierCleared, maxMastery, avgLevel,
+        CAMP_SECTIONS, CAMP_TIERS, campTierCost, ACHIEVEMENTS, BEASTS, BEAST_MAX_LEVEL, beastTrainCost, WEATHER, DAY_LENGTH, GLINTS, COLLAPSE_UPGRADES, RESONANCE, maxTierCleared, maxMastery, avgLevel,
     };
 })();

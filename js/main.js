@@ -9,7 +9,7 @@ RR.main = (function () {
     const dev = /[?&]dev\b/.test(location.search);
 
     function shardCost(speed) { return speed <= 1 ? 0 : (speed - 1); } // shards per real second
-    function offlineRate(s) { return 1 + 0.2 * S.up(s, 'c_timesiphon'); }
+    function offlineRate(s) { return (1 + 0.2 * S.up(s, 'c_timesiphon') + 0.25 * S.up(s, 'b_chronicler')) * (S.ks(s, 'k_borrowed_time') ? 1.5 : 1); }
 
     let last = performance.now();
     let acc = 0;
@@ -111,6 +111,21 @@ RR.main = (function () {
         if (k === 'levels') for (const c of s.roster) c.xp = U.xpForLevel(S.level(c) + 10);
         if (k === 'unlock') for (const r of D.REALM_ORDER) s.unlockedRealms[r] = true;
         if (k === 'rift') s.persist.riftShards += 20;
+        // Collapse tree testing
+        if (k === 'collapseUnlock') { s.projects.p_collapse_theory = 'done'; s.persist.collapses = Math.max(1, s.persist.collapses); }
+        if (k === 'rift100') { s.persist.riftShards += 100; s.persist.lifetimeShards += 100; }
+        if (k === 'rift1000') { s.persist.riftShards += 1000; s.persist.lifetimeShards += 1000; }
+        if (k === 'bosses') for (const r of D.REALM_ORDER) {
+            if (D.REALMS[r].boss) s.persist.bestiary['boss_' + r] = Math.max(1, s.persist.bestiary['boss_' + r] || 0);
+            else if (D.REALMS[r].chain === 'scouting') { const m = M.mastery(s, r); m.level = Math.max(m.level, 10); }   // the Frontier gates on mastery
+        }
+        if (k === 'treeMax') for (const key in D.COLLAPSE_UPGRADES) s.persist.upgrades[key] = D.COLLAPSE_UPGRADES[key].max;
+        if (k === 'treeRefund') {
+            let back = 0;
+            for (const key in s.persist.upgrades) { const u = D.COLLAPSE_UPGRADES[key]; if (u) for (let l = 0; l < s.persist.upgrades[key]; l++) back += u.cost(l); }
+            s.persist.upgrades = {}; s.persist.keystone = null; s.keystoneSwapped = false; s.persist.riftShards += back;
+        }
+        if (k === 'keySwap') s.keystoneSwapped = false;
     }
 
     function start() {

@@ -281,3 +281,25 @@ svg.chart .bin:hover .xh, svg.chart .bin:hover .pt { opacity: 1; }
 .statline.lore p { margin: 4px 0; max-width: 80ch; line-height: 1.35; }
 .statline.lore p.good { color: var(--good); }
 .recruit .char canvas.portrait { width: 48px; height: 48px; }
+
+/* Rift Scar: radial collapse tree */
+.scar-wrap { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; margin-bottom: 18px; }
+.scar { flex: 1 1 420px; max-width: 680px; width: 100%; background: radial-gradient(circle at center, #221a30 0%, #15120f 70%); border: 1px solid var(--line); border-radius: 6px; }
+.scar-info { flex: 0 1 300px; min-width: 240px; }
+.scar-ring { fill: none; stroke: #2a251f; stroke-dasharray: 3 6; }
+.scar-edge { fill: none; stroke-width: 2; opacity: 0.55; }
+.scar-edge.on { stroke-width: 3; opacity: 0.95; }
+.scar-edge.hot { stroke-width: 3.5; opacity: 1; stroke-dasharray: 6 4; }
+.scar-label { font-size: 18px; font-family: 'Pixelify Sans', monospace; cursor: help; }
+.scar-node { cursor: pointer; }
+.scar-node circle, .scar-node rect { stroke-width: 2.5; transition: stroke-width 0.15s; }
+.scar-node:hover circle, .scar-node:hover rect { stroke-width: 4; }
+.scar-node.locked { opacity: 0.55; }
+.scar-node.maxed circle, .scar-node.maxed rect { stroke: #fff4d6; }
+.scar-node.afford circle, .scar-node.afford rect { animation: scarPulse 1.4s ease-in-out infinite; }
+.scar-node.sel circle, .scar-node.sel rect { stroke: var(--gold); stroke-width: 4.5; }
+.scar-node.attuned rect { filter: drop-shadow(0 0 6px #ffd479); stroke: #ffd479; }
+.scar-node.center circle { filter: drop-shadow(0 0 10px #b48cff); }
+.scar-lv { font-size: 12px; text-anchor: middle; fill: var(--text); pointer-events: none; font-family: 'Pixelify Sans', monospace; }
+.scar-lv.dark { fill: #12110f; font-weight: bold; }
+@keyframes scarPulse { 50% { stroke-width: 5; filter: drop-shadow(0 0 5px currentColor); } }

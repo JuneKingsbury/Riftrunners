@@ -818,7 +818,7 @@ RR.sim = (function () {
     }
 
     function glintInterval(s) {
-        const mult = (S.proj(s, 'p_glint_lure') ? 1.4 : 1) * (1 + 0.25 * S.up(s, 'c_glint'));
+        const mult = (S.proj(s, 'p_glint_lure') ? 1.4 : 1) * (1 + 0.25 * S.up(s, 'c_glint') + 0.15 * S.up(s, 'b_chronicler')) * (S.ks(s, 'k_borrowed_time') ? 0.5 : 1);
         return U.rand(75, 160) / mult;
     }
 
@@ -1287,10 +1287,20 @@ RR.sim = (function () {
         S.addLog(ns, `The rift collapses and re-forms. You gained ${gain} Rift Shards. (Collapse #${P.collapses})`, 'story');
         return ns;
     }
+    // Why a collapse-tree node can't be bought right now (null if it can). Ignores the shard cost.
+    function nodeLock(s, key) {
+        const u = D.COLLAPSE_UPGRADES[key];
+        if (u.boss && !S.bossSlain(s, u.boss)) return `${S.chainGateText(u.boss)} first.`;
+        const miss = (u.requires || []).filter(r => S.up(s, r) < 1);
+        if (miss.length) return `Needs ${miss.map(r => D.COLLAPSE_UPGRADES[r].name).join(' and ')}.`;
+        return null;
+    }
     function buyCollapseUpgrade(s, key) {
         const u = D.COLLAPSE_UPGRADES[key];
         const lv = S.up(s, key);
         if (lv >= u.max) return 'Maxed.';
+        const lock = nodeLock(s, key);
+        if (lock) return lock;
         const cost = u.cost(lv);
         if (s.persist.riftShards < cost) return 'Not enough Rift Shards.';
         s.persist.riftShards -= cost;
@@ -1298,12 +1308,26 @@ RR.sim = (function () {
         // Start-of-run grants also pay out now, so buying mid-run isn't wasted until the next collapse.
         if (key === 'c_headstart') { s.resources.gold += 500; s.resources.wood += 100; s.resources.stone += 100; }
         if (key === 'c_barracks') { s.projects.p_second_company = 'done'; s.projects.p_squad_4 = 'done'; while (s.parties.length < S.maxParties(s)) s.parties.push(S.makeParty(s, s.parties.length)); }
+        // Your first keystone attunes itself. Later ones wait for you to switch.
+        if (u.kind === 'keystone' && !s.persist.keystone) attuneKeystone(s, key, true);
+        return null;
+    }
+    // Only one keystone is active at a time. Switching is allowed once per run, so you
+    // can't flip a keystone on for its upside and off before its downside bites.
+    function attuneKeystone(s, key, free = false) {
+        const P = s.persist;
+        if (key && !(D.COLLAPSE_UPGRADES[key]?.kind === 'keystone' && S.up(s, key) > 0)) return 'You don\'t own that keystone.';
+        if (P.keystone === key) return null;
+        if (!free && P.keystone && s.keystoneSwapped) return 'You already changed keystones this run. Collapse to change again.';
+        if (!free && P.keystone) s.keystoneSwapped = true;
+        P.keystone = key;
+        if (key === 'k_mercenary_crown') { s.projects.p_second_company = 'done'; s.projects.p_third_company = 'done'; while (s.parties.length < S.maxParties(s)) s.parties.push(S.makeParty(s, s.parties.length)); }
         return null;
     }
 
     return {
         NODE_GAP, ROUND, OPP_TIMER, step, act, setFx, canStart, runCost, realmStats, mastery, masteryNeed, charById, partyOf, isAway, invMap,
-        jobUnlocked, canAfford, runOf, incomeRate, collapse, collapseGain, collapseValue, collapseBreakdown, buyCollapseUpgrade, addRes, pickBrew, oppDef, relicInfo,
+        jobUnlocked, canAfford, runOf, incomeRate, collapse, collapseGain, collapseValue, collapseBreakdown, buyCollapseUpgrade, nodeLock, attuneKeystone, addRes, pickBrew, oppDef, relicInfo,
         forecast, staminaRegen, checkChance, beastsUnlocked, beastOf, packBonus, recipeBlocker, craftCost, enchantCostFor, salvageValue, rerollCostFor, buyPrice, contractCost, affixTierOf, bestSmith, discount, lootMultFor,
     };
 })();
