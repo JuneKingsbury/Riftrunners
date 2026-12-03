@@ -223,7 +223,8 @@ RR.ui = (function () {
     function rarityColor(key) { return K.RARITY[C.items[key]?.rarity || 'common'].color; }
     function collapseTip(s) {
         const b = M.collapseBreakdown(s), best = s.persist.bestCollapseValue || 0;
-        return `Collapse value breakdown\nRealm depth: ${b.depth.toFixed(1)}  (highest tier × realm difficulty ÷ 3)\nBosses slain: ${b.bosses}  (${b.bossCount} × 4)\nLifetime gold: ${b.gold.toFixed(1)}  (${U.fmt(b.lifetimeGold)} gold, log scale)\nTotal: ${M.collapseValue(s)} (best ${best})\nYou gain shards only for value above your best.`;
+        const sm = M.shardMult(s);
+        return `Collapse value breakdown\nRealm depth: ${b.depth.toFixed(1)}  (highest tier × realm difficulty ÷ 3)\nRift Pressure bonus: ${b.pressure.toFixed(1)}  (+15% of a realm's depth per pressure level cleared there)\nBosses slain: ${b.bosses}  (${b.bossCount} × 4)\nLifetime gold: ${b.gold.toFixed(1)}  (${U.fmt(b.lifetimeGold)} gold, log scale)${b.mult !== 1 ? `\nValue multiplier: ×${b.mult.toFixed(2)}  (Widening Scar, Unraveled Anchorage)` : ''}\nTotal: ${M.collapseValue(s)} (best ${best})\nYou gain shards only for value above your best.${sm !== 1 ? `\nShard payout ×${sm.toFixed(2)}${s.persist.freefall > 0 ? ` (Freefall: ${s.persist.freefall} collapse${s.persist.freefall > 1 ? 's' : ''} left)` : ''}` : ''}`;
     }
     function relicTip(k) { const r = C.relics[k]; return `${r.name} (${r.rarity || 'common'} relic)\n${K.relicDesc(k)}`; }
 
@@ -320,6 +321,8 @@ RR.ui = (function () {
         if (!rateTrack.t || now - rateTrack.t > 30) { rateTrack.prev = Object.assign({}, s.stats.lifetime); rateTrack.prevT = rateTrack.t || now; rateTrack.t = now; }
         const span = Math.max(1, now - (rateTrack.prevT || now));
         let html = collapseShown(s) ? `<div class="res"${tip('Rift Shards\n' + RIFT_DESC)}>${riftIcon(20)}<span>Rift Shards</span><span class="n accent">${U.fmt(P.riftShards)}</span><span class="rate"></span></div>` : '';
+        if (P.severs > 0 || P.echoes > 0) html += `<div class="res"${tip('Anchor Echoes\n' + ECHO_DESC + (P.site ? `\nAnchored in the ${D.ANCHOR_SITES[P.site].name}.` : ''))}>${echoIcon(20)}<span>Anchor Echoes</span><span class="n" style="color:#7fb7ff">${U.fmt(P.echoes)}</span><span class="rate"></span></div>`;
+        if (s.challenge) { const c = D.CHALLENGES[s.challenge]; html += `<div class="res"${tip(`Rift Challenge: ${c.name}\n${c.desc}\nGoal: slay the ${D.CHAINS[c.goal].name} chain's boss.\nReward: ${c.rewardDesc}`)}><span>⚑</span><span class="gold">${c.name}</span><span class="n"></span><span class="rate"></span></div>`; }
         for (const k of D.RESOURCE_ORDER) {
             const v = s.resources[k] || 0;
             if (v <= 0 && !(s.stats.lifetime[k] > 0)) continue;
@@ -562,7 +565,7 @@ RR.ui = (function () {
         const s = st(), p = s.parties.find(q => q.id === pid); if (!p) return;
         realm = realm || p.realm || 'wild_frontiers';
         const ut = M.realmStats(s, realm).unlockedTier;
-        const lo = Math.max(1, Math.min(p.realm === realm ? p.tier : ut, ut) - 2), hi = Math.min(D.MAX_TIER, ut + 1);
+        const lo = Math.max(1, Math.min(p.realm === realm ? p.tier : ut, ut) - 2), hi = Math.min(S.maxTier(s), ut + 1);
         let rows = '';
         for (let t = lo; t <= hi; t++) {
             const f = M.forecast(s, pid, realm, t, 40, 250);
@@ -936,7 +939,8 @@ RR.ui = (function () {
     // ── Projects ─────────────────────────────────────────────────────────────
     function renderProjects() {
         const s = st();
-        let html = `<h2>Rift Projects</h2><p class="dim">New projects appear as you reach new milestones. Each one can only be completed once.</p><div class="grid">`;
+        let html = `<h2>Rift Projects</h2><p class="dim">New projects appear as you reach new milestones. Each one can only be completed once.</p>
+            ${D.milestone(s, 'm_ledger') ? `<p><button class="small ${s.settings.ledger ? 'on' : ''}" data-act="ledger"${tip("Quartermaster's Ledger (collapse milestone): buys the cheapest affordable project for you, about once a second.")}>📒 Ledger: ${s.settings.ledger ? 'buying projects' : 'off'}</button></p>` : ''}<div class="grid">`;
         const avail = Object.keys(s.projects).filter(k => s.projects[k] === 'available');
         for (const k of avail) {
             const p = D.PROJECTS[k];
@@ -1055,24 +1059,93 @@ ${U.fmt(h.g)} gold per hour`)}><rect x="${(X(h.t) - bw / 2).toFixed(1)}" y="${T}
         const gain = M.collapseGain(s);
         let html = `<h2>Rift Collapse</h2>
             <div class="card section" style="border-color:var(--accent)"><p>Collapse the rift to reset your camp, buildings, resources, gear, skills and projects. You keep <b>Rift Shards</b>, upgrades, realm mastery, the bestiary and Time Shards.
-            You choose up to ${S.rosterCap(S.newRun(P))} adventurers to keep, but they lose their levels unless you have Veteran Memory.</p>
-            <p${tip(collapseTip(s))}>Collapse value: <b style="text-decoration:underline dotted;cursor:help">${M.collapseValue(s)}</b> (best so far ${P.bestCollapseValue || 0}). It grows with the highest tier you've cleared in each realm (weighted by realm difficulty), the bosses you've slain, and your lifetime gold.</p>
+            You choose up to ${M.keepCap(P)} adventurers to keep, but they lose their levels unless you have Veteran Memory.</p>
+            <p${tip(collapseTip(s))}>Collapse value: <b style="text-decoration:underline dotted;cursor:help">${M.collapseValue(s)}</b> (best so far ${P.bestCollapseValue || 0}). It grows with the highest tier you've cleared in each realm (weighted by realm difficulty, and by the Rift Pressure you cleared it at), the bosses you've slain, and your lifetime gold.</p>
+            ${P.freefall > 0 ? `<p class="gold">⚓ Freefall: your next ${P.freefall} collapse${P.freefall > 1 ? 's pay' : ' pays'} double Rift Shards.</p>` : ''}
             <div class="row-flex"><span style="font-size:18px">Collapse now for <b class="accent">+${gain}</b> Rift Shards</span>
             <button class="primary" data-act="collapse" ${gain > 0 ? '' : 'disabled'}>Collapse the Rift</button></div></div>
             <h3${tip(RIFT_DESC)}>${riftIcon(16)} Rift Shards: <span class="accent">${P.riftShards}</span> <span class="dim">(lifetime ${P.lifetimeShards}, collapses ${P.collapses})</span></h3>`;
+        html += milestoneStrip(s);
         html += `<div class="scar-wrap">${scarSvg(s)}<div class="card scar-info">${scarInfo(s)}</div></div>`;
+        html += challengesHtml(s);
+        html += anchorHtml(s);
         if (RR.main.dev) html += `<div class="card section"><h3>Dev: collapse tree</h3><div class="row-flex">${devCollapseButtons()}</div></div>`;
         return html;
     }
+    // Collapse milestones: reached ones ✔, the next one with progress.
+    function milestoneStrip(s) {
+        const P = s.persist, next = D.COLLAPSE_MILESTONES.find(m => P.collapses < m.at);
+        const chips = D.COLLAPSE_MILESTONES.map(m => {
+            const got = P.collapses >= m.at;
+            return `<span class="pill ${got ? 'good' : 'dim'}"${tip(`${m.name} (collapse ${m.at})\n${m.desc}${got ? '' : `\n${m.at - P.collapses} more collapse${m.at - P.collapses > 1 ? 's' : ''} to go.`}`)}>${got ? '✔' : m.at} ${m.name}</span>`;
+        }).join(' ');
+        return `<div class="section"><h3>Collapse milestones <span class="dim">${next ? `next at ${next.at} collapses (${P.collapses}/${next.at})` : 'all reached'}</span></h3><div class="row-flex">${chips}</div></div>`;
+    }
+    // ── Rift Challenges ──
+    function challengesHtml(s) {
+        const P = s.persist;
+        if (folded('challenges')) return `<div class="section">${foldHead('challenges', 'Rift Challenges', `${Object.keys(P.challenges).length}/${Object.keys(D.CHALLENGES).length} done`)}</div>`;
+        let h = `<div class="section">${foldHead('challenges', 'Rift Challenges', `${Object.keys(P.challenges).length}/${Object.keys(D.CHALLENGES).length} done`)}
+            <p class="dim">Collapse into a restricted run. Slay the goal chain's boss and the restriction lifts, and you keep the reward for good. You can enter a challenge even when the collapse would pay no shards.</p><div class="grid">`;
+        for (const [k, c] of Object.entries(D.CHALLENGES)) {
+            const lock = M.challengeLock(s, k), done = P.challenges[k], active = s.challenge === k;
+            h += `<div class="card"${active ? ' style="border-color:var(--gold)"' : done ? ' style="border-color:var(--good)"' : ''}><div class="head"><span class="nm ${active ? 'gold' : done ? 'good' : ''}">${lock ? '🔒 ' : done ? '✔ ' : '⚑ '}${c.name}</span>${active ? '<span class="pill gold">active</span>' : ''}</div>
+                <div class="desc">${c.desc}<br><span class="dim">Goal:</span> slay the ${D.CHAINS[c.goal].name} chain's boss.<br><span class="dim">Reward:</span> <span class="good">${c.rewardDesc}</span></div>
+                ${lock ? `<p class="bad" style="font-size:12px">${lock}</p>` : active ? '' : `<button class="small" data-act="enterChallenge" data-k="${k}">${done ? 'Replay' : 'Enter'} (collapse)</button>`}</div>`;
+        }
+        return h + '</div></div>';
+    }
+    // ── Sever the Anchor ──
+    const ECHO_DESC = 'Anchor Echoes come from severing the anchor. They survive everything. Spend them on echo upgrades in the Collapse tab.';
+    function echoIcon(n = 16) { return `<span style="font-size:${Math.round(n * 0.85)}px">⚓</span>`; }
+    function anchorHtml(s) {
+        const P = s.persist, lock = M.severLock(s), gain = M.severGain(s);
+        const unlocked = !lock || P.severs > 0;
+        let h = `<h2 style="margin-top:22px">${echoIcon(22)} Sever the Anchor</h2>`;
+        if (!unlocked && !S.bossSlain(s, 'chaos')) return h + `<div class="card section dim">Something holds this rift in place, deep below the Unraveling. Slay the Unraveling chain's boss to find it. Then, once you've earned ${D.SEVER_MIN_SHARDS} Rift Shards, you can cut it loose for <b>Anchor Echoes</b>.</div>`;
+        const site = P.site && D.ANCHOR_SITES[P.site];
+        h += `<div class="card section" style="border-color:#7fb7ff"><p>Severing the anchor wipes the <b>Rift Scar</b> (every node, keystone and Deep level), your Rift Shards and your best collapse value, and starts a new run.
+            You keep collapse milestones, Rift Challenge rewards, mastery, the bestiary, beasts, achievements, Time Shards, and everything bought with echoes.
+            Then you drop the new anchor in a chain you've conquered, and that site shapes the whole next climb.</p>
+            <p>Shards earned since the last sever: <b class="accent">${P.anchorShards || 0}</b>. Severing now pays <b style="color:#7fb7ff">+${gain}</b> Anchor Echoes <span class="dim">(next echo at ${M.nextEchoAt(s)} shards; echoes = 3 × √(shards ÷ 100))</span>.</p>
+            <div class="row-flex"><button class="primary" data-act="sever" ${lock ? 'disabled' : ''}>⚓ Sever the Anchor</button>${lock ? `<span class="bad">${lock}</span>` : ''}</div></div>`;
+        h += `<h3${tip(ECHO_DESC)}>${echoIcon(16)} Anchor Echoes: <span style="color:#7fb7ff">${P.echoes}</span> <span class="dim">(lifetime ${P.lifetimeEchoes}, severs ${P.severs})</span></h3>`;
+        // Anchor site
+        const old = Object.entries(P.sites || {});
+        h += `<div class="card section"><h3>Anchor site</h3>${site ? `<p>Anchored in the <b style="color:${D.CHAINS[P.site].color}">${site.name}</b>: ${site.boonDesc}, and ${D.CHAINS[P.site].name} realms give +${D.ANCHORED_REALM_BONUS * 100}% loot and mastery XP.</p>` : '<p class="dim">No anchor dropped yet. Your first sever lets you choose a site.</p>'}
+            ${old.length ? `<p class="dim">Old Anchorages (permanent): ${old.map(([ch, n]) => `<span class="pill"${tip(`${D.ANCHOR_SITES[ch].name} ×${n}\n${D.ANCHOR_SITES[ch].levelDesc} each`)}>${D.CHAINS[ch].name} ×${n}</span>`).join(' ')}</p>` : '<p class="dim">Every site you leave becomes an Old Anchorage with a small permanent bonus, so it pays to move the anchor around.</p>'}</div>`;
+        // Echo upgrades
+        h += `<div class="section"><h3>Echo upgrades</h3>`;
+        for (const band of [1, 2, 3]) {
+            h += `<div class="dim" style="margin:6px 0 2px">${['', 'Echoes of habit', 'Echoes of depth', 'Rule-breakers'][band]}</div><div class="grid">`;
+            for (const [k, u] of Object.entries(D.ANCHOR_UPGRADES).filter(([, u]) => u.band === band)) {
+                const lv = S.an(s, k), maxed = lv >= u.max, cost = maxed ? 0 : u.cost(lv);
+                h += `<div class="card"${maxed ? ' style="border-color:var(--good)"' : ''}><div class="head"><span class="nm" style="color:#7fb7ff">${u.name}</span><span class="lv">${lv}/${u.max}</span></div>
+                    <div class="desc">${maxed ? u.desc(lv) : u.desc(lv + 1)}${lv && !maxed ? `<br><span class="good">Now: ${u.desc(lv)}</span>` : ''}</div>
+                    <button class="small primary" data-act="aup" data-k="${k}" ${maxed || P.echoes < cost ? 'disabled' : ''}>${maxed ? 'Owned' : `Buy (${cost} ${echoIcon(11)})`}</button>
+                    ${k === 'a_auto_collapse' && lv ? `<div class="row-flex statline" style="margin-top:6px"><button class="small ${P.autoCollapse.on ? 'on' : ''}" data-act="autoCollapse">${P.autoCollapse.on ? 'On' : 'Off'}</button>
+                        <label${tip('Collapse automatically once your collapse value beats your best by this much. It keeps your highest-level adventurers, and never fires during a Rift Challenge.')}>when value beats best by <input type="number" min="0" max="500" step="5" value="${P.autoCollapse.pct}" data-change="autoPct" style="width:56px">%</label></div>` : ''}</div>`;
+            }
+            h += '</div>';
+        }
+        h += '</div>';
+        if (P.chronicle?.length) {
+            h += `<div class="section">${foldHead('chronicle', 'Anchor Chronicle')}`;
+            if (!folded('chronicle')) h += `<table class="t"><tr class="dim"><td>#</td><td>Dropped in</td><td>Left</td><td>Shards</td><td>Echoes</td><td>Keepsake</td><td>At</td></tr>${P.chronicle.map(e => `<tr><td>${e.n}</td><td style="color:${D.CHAINS[e.site].color}">${D.CHAINS[e.site].name}</td><td>${e.left ? D.CHAINS[e.left].name : '—'}</td><td>${e.shards}</td><td>+${e.echoes}</td><td>${e.keepsake ? D.COLLAPSE_UPGRADES[e.keepsake].name : '—'}</td><td>${U.fmtTime(e.at)}</td></tr>`).join('')}</table>`;
+            h += '</div>';
+        }
+        return h;
+    }
     function devCollapseButtons() {
         return [['collapseUnlock', 'Unlock Collapse'], ['rift', '+20 Rift Shards'], ['rift100', '+100 Rift Shards'], ['rift1000', '+1000 Rift Shards'], ['bosses', 'Open all keystones (bosses + mastery)'],
-            ['treeMax', 'Max whole tree'], ['treeRefund', 'Refund tree'], ['keySwap', 'Reset keystone swap'], ['forceCollapse', 'Force collapse (keep all)']]
+            ['treeMax', 'Max whole tree'], ['deep10', '+10 levels on every Deep node'], ['treeRefund', 'Refund tree'], ['keySwap', 'Reset keystone swap'], ['forceCollapse', 'Force collapse (keep all)'],
+            ['collapses5', '+5 collapses (milestones)'], ['challengeDone', 'Complete active challenge'], ['severUnlock', 'Unlock Sever (bosses + 600 shards)'], ['echoes5', '+5 Anchor Echoes']]
             .map(([k, t]) => `<button data-act="dev" data-k="${k}">${t}</button>`).join('');
     }
 
     // ── The Rift Scar: radial collapse tree ──
     let scarSel = null;
-    const SCAR = { size: 800, c: 400, rings: [0, 95, 175, 262], bridgeR: 215 };
+    const SCAR = { size: 980, c: 490, rings: [0, 95, 175, 262, 345], bridgeR: 215 };
     function scarAngle(u) {
         if (u.kind === 'bridge') {
             const [a, b] = u.between.map(ch => D.CHAIN_ORDER.indexOf(ch));
@@ -1113,8 +1186,8 @@ ${U.fmt(h.g)} gold per hour`)}><rect x="${(X(h.t) - bw / 2).toFixed(1)}" y="${T}
     }
     function scarTip(s, key) {
         const u = D.COLLAPSE_UPGRADES[key], lv = S.up(s, key), lock = M.nodeLock(s, key);
-        const kind = u.kind === 'keystone' ? 'Keystone' : u.kind === 'bridge' ? 'Bridge' : D.CHAINS[u.branch].name;
-        return `${u.name} (${kind})  ${lv}/${u.max}\n${u.desc(Math.max(1, lv + (lv < u.max ? 1 : 0)))}` + (lv < u.max ? `\nCost: ${u.cost(lv)} Rift Shards` : '') + (lock && lv < u.max ? `\n🔒 ${lock}` : '');
+        const kind = u.kind === 'keystone' ? 'Keystone' : u.kind === 'bridge' ? 'Bridge' : u.kind === 'deep' ? `Deep node, ${D.CHAINS[u.branch].name}` : D.CHAINS[u.branch].name;
+        return `${u.name} (${kind})  ${lv}/${u.max === Infinity ? '∞' : u.max}\n${u.desc(Math.max(1, lv + (lv < u.max ? 1 : 0)))}` + (lv < u.max ? `\nCost: ${u.cost(lv)} Rift Shards` : '') + (lock && lv < u.max ? `\n🔒 ${lock}` : '');
     }
     function scarSvg(s) {
         const keys = Object.keys(D.COLLAPSE_UPGRADES), anc = scarAncestry(scarSel), P = s.persist;
@@ -1122,7 +1195,7 @@ ${U.fmt(h.g)} gold per hour`)}><rect x="${(X(h.t) - bw / 2).toFixed(1)}" y="${T}
         // Faint ring guides and branch names around the rim.
         for (const r of SCAR.rings.slice(1)) edges += `<circle cx="${SCAR.c}" cy="${SCAR.c}" r="${r}" class="scar-ring"/>`;
         D.CHAIN_ORDER.forEach((ch, i) => {
-            const a = (i * 45 - 90) * Math.PI / 180, r = SCAR.rings[3] + 40, lit = S.bossSlain(s, ch), cx = Math.cos(a);
+            const a = (i * 45 - 90) * Math.PI / 180, r = SCAR.rings[4] + 38, lit = S.bossSlain(s, ch), cx = Math.cos(a);
             // Side labels grow away from the centre so they never sit on a keystone.
             const anchor = cx > 0.3 ? 'start' : cx < -0.3 ? 'end' : 'middle', dy = Math.sin(a) < -0.9 ? -4 : Math.sin(a) > 0.9 ? 14 : 6;
             labels += `<text x="${(SCAR.c + r * cx).toFixed(1)}" y="${(SCAR.c + r * Math.sin(a) + dy).toFixed(1)}" text-anchor="${anchor}" class="scar-label" fill="${lit ? D.CHAINS[ch].color : '#5a5244'}"${tip(lit ? `${D.CHAINS[ch].name} is conquered: this branch's keystone can be bought.` : `${S.chainGateText(ch)} to open this branch's keystone.`)}>${D.CHAINS[ch].name}</text>`;
@@ -1133,12 +1206,15 @@ ${U.fmt(h.g)} gold per hour`)}><rect x="${(X(h.t) - bw / 2).toFixed(1)}" y="${T}
         }
         for (const k of keys) {
             const u = D.COLLAPSE_UPGRADES[k], [x, y] = scarPos(k), st = scarNodeState(s, k), col = scarColor(k), lv = S.up(s, k);
-            const sel = scarSel === k ? ' sel' : '', att = u.kind === 'keystone' && P.keystone === k ? ' attuned' : '';
+            const sel = scarSel === k ? ' sel' : '', att = u.kind === 'keystone' && S.attunedIn(P, k) ? ' attuned' : '';
             const fill = st === 'maxed' || st === 'owned' ? col : '#1c1a17', stroke = st === 'locked' ? '#4a4236' : col;
-            const shape = u.kind === 'keystone'
+            const hex = () => [0, 1, 2, 3, 4, 5].map(i => { const t = (i * 60 + 30) * Math.PI / 180; return (x + 19 * Math.cos(t)).toFixed(1) + ',' + (y + 19 * Math.sin(t)).toFixed(1); }).join(' ');
+            const shape = u.kind === 'deep'
+                ? `<polygon points="${hex()}" fill="${fill}" fill-opacity="${st === 'owned' ? 0.55 : 1}" stroke="${stroke}"/>`
+                : u.kind === 'keystone'
                 ? `<rect x="${(x - 17).toFixed(1)}" y="${(y - 17).toFixed(1)}" width="34" height="34" transform="rotate(45 ${x.toFixed(1)} ${y.toFixed(1)})" fill="${fill}" stroke="${stroke}"/>`
                 : `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${u.kind === 'bridge' ? 12 : 18}" fill="${fill}" fill-opacity="${st === 'owned' ? 0.55 : 1}" stroke="${stroke}"/>`;
-            const txt = st === 'locked' ? '🔒' : u.max > 1 ? `${lv}/${u.max}` : lv ? '✔' : '';
+            const txt = st === 'locked' ? '🔒' : u.kind === 'deep' ? (lv ? `${lv}` : '∞') : u.max > 1 ? `${lv}/${u.max}` : lv ? '✔' : '';
             nodes += `<g class="scar-node ${st}${sel}${att}" data-act="scarNode" data-k="${k}"${tip(scarTip(s, k))}>${shape}<text x="${x.toFixed(1)}" y="${(y + 4).toFixed(1)}" class="scar-lv${st === 'maxed' || st === 'owned' ? ' dark' : ''}">${txt}</text></g>`;
         }
         const res = S.resonance(s);
@@ -1150,43 +1226,80 @@ ${U.fmt(h.g)} gold per hour`)}><rect x="${(X(h.t) - bw / 2).toFixed(1)}" y="${T}
     function scarInfo(s) {
         const P = s.persist, res = S.resonance(s);
         const resLine = `<p class="dim"${tip('A branch is mastered when every regular node in it is maxed (keystones not needed).')}>Resonance: <b class="gold">${res}</b> mastered branch${res === 1 ? '' : 'es'}, +${Math.round(res * D.RESONANCE.loot * 100)}% loot & +${Math.round(res * D.RESONANCE.dmg * 100)}% damage.</p>`;
-        const ksLine = `<p class="dim">Attuned keystone: <b class="gold">${P.keystone ? D.COLLAPSE_UPGRADES[P.keystone].name : 'none'}</b>${s.keystoneSwapped ? ' (switched this run)' : ''}</p>`;
+        const twin = S.an(s, 'a_twin_keystone') > 0, kn = k => k ? D.COLLAPSE_UPGRADES[k].name : 'none', sl = M.swapsLeft(s);
+        const ksLine = `<p class="dim">Attuned keystone${twin ? 's' : ''}: <b class="gold">${kn(P.keystone)}</b>${twin ? ` + <b class="gold">${kn(P.keystone2)}</b>` : ''} <span class="dim">(${sl > 0 ? `${sl} switch${sl > 1 ? 'es' : ''} left this run` : 'no switches left this run'})</span></p>`;
         if (!scarSel || !D.COLLAPSE_UPGRADES[scarSel]) {
             return `<div class="head"><span class="nm accent">The Rift Scar</span></div><div class="desc">Every collapse widens the crack. Click a node to see it.<br><br>
-                ● Ring nodes open outward from the Breach.<br>◆ <b>Keystones</b> change the rules with a downside. Only one is attuned at a time, and you can switch once per run.<br>
+                ● Ring nodes open outward from the Breach.<br>◆ <b>Keystones</b> change the rules with a downside. Only one is attuned at a time${twin ? ' (two with Twin Keystone)' : ''}, and switching is limited per run.<br>
+                ⬢ <b>Deep nodes</b> sit past each keystone and never max out. Each level costs 25% more.<br>
                 • <b>Bridges</b> link neighbouring branches and need a node from each.<br>Keystones open once you've slain that chain's boss in any run (the Frontier, which has no boss, opens at realm mastery 10).</div>${resLine}${ksLine}`;
         }
         const k = scarSel, u = D.COLLAPSE_UPGRADES[k], lv = S.up(s, k), maxed = lv >= u.max, lock = M.nodeLock(s, k);
-        const kind = u.kind === 'keystone' ? 'Keystone' : u.kind === 'bridge' ? `Bridge: ${u.between.map(c => D.CHAINS[c].name).join(' ↔ ')}` : `${D.CHAINS[u.branch].name} branch, ring ${u.ring}`;
-        let h = `<div class="head"><span class="nm" style="color:${scarColor(k)}">${u.name}</span><span class="lv">${lv}/${u.max}</span></div>
+        const kind = u.kind === 'keystone' ? 'Keystone' : u.kind === 'bridge' ? `Bridge: ${u.between.map(c => D.CHAINS[c].name).join(' ↔ ')}` : u.kind === 'deep' ? `${D.CHAINS[u.branch].name} branch, Deep node (no cap)` : `${D.CHAINS[u.branch].name} branch, ring ${u.ring}`;
+        let h = `<div class="head"><span class="nm" style="color:${scarColor(k)}">${u.name}</span><span class="lv">${u.kind === 'deep' ? `Lv ${lv}` : `${lv}/${u.max}`}</span></div>
             <div class="dim" style="font-size:11px;margin-bottom:4px">${kind}</div>
             <div class="desc">${maxed ? u.desc(lv) : u.desc(lv + 1)}${lv && !maxed ? `<br><span class="good">Now: ${u.desc(lv)}</span>` : ''}</div>`;
         if (lock && !maxed) h += `<p class="bad" style="font-size:12px">🔒 ${lock}</p>`;
         h += `<div class="row-flex"><button class="primary" data-act="cup" data-k="${k}" ${maxed || lock || P.riftShards < u.cost(lv) ? 'disabled' : ''}>${maxed ? (lv > 1 ? 'Maxed' : 'Owned') : `Buy (${u.cost(lv)} ${riftIcon(12)})`}</button>`;
         if (u.kind === 'keystone' && lv) {
-            h += P.keystone === k ? `<button data-act="attune" data-k=""${tip('Turn this keystone off. Counts as your switch for this run.')} ${s.keystoneSwapped ? 'disabled' : ''}>Unattune</button>`
-                : `<button class="good" data-act="attune" data-k="${k}" ${P.keystone && s.keystoneSwapped ? 'disabled' : ''}${tip(P.keystone ? 'Switch to this keystone. You can switch once per run.' : 'Attune this keystone.')}>Attune</button>`;
+            for (const slot of twin ? [1, 2] : [1]) {
+                const cur = slot === 2 ? P.keystone2 : P.keystone, lbl = twin ? ` (slot ${slot})` : '';
+                if (cur === k) h += `<button data-act="attune" data-k="" data-slot="${slot}"${tip('Turn this keystone off. Uses one of this run\'s switches.')} ${sl <= 0 ? 'disabled' : ''}>Unattune${lbl}</button>`;
+                else if (!(P.keystone === k || (twin && P.keystone2 === k))) h += `<button class="good" data-act="attune" data-k="${k}" data-slot="${slot}" ${cur && sl <= 0 ? 'disabled' : ''}${tip(cur ? `Replace ${kn(cur)} with this keystone. Uses one of this run's switches.` : 'Attune this keystone.')}>Attune${lbl}</button>`;
+            }
         }
         return h + `</div>${resLine}${ksLine}`;
     }
 
-    // Confirm dialog: pick which adventurers survive the collapse.
-    let collapseKeep = [];
-    const keepCap = () => S.rosterCap(S.newRun(st().persist));
-    function collapseModal() {
-        const s = st(), cap = keepCap();
+    // Confirm dialog: pick which adventurers survive the collapse, plus an optional challenge and relic.
+    let collapseKeep = [], collapseOpts = {}, modalKind = '';
+    const keepCap = () => M.keepCap(st().persist);
+    function keepRows(s, cap) {
         collapseKeep = collapseKeep.filter(id => M.charById(s, id));
-        const mem = S.up(s, 'c_memory') * 10;
-        const rows = s.roster.map(c => {
+        return s.roster.map(c => {
             const on = collapseKeep.includes(c.id), tr = c.trait && D.TRAITS[c.trait];
-            return `<tr class="${on ? 'cur' : 'dim'}"><td>${charPortrait(c, 24)}</td><td>${c.name}${tr ? ` <span class="pill accent"${tip(`${tr.name}: ${tr.desc}`)}>${tr.name}</span>` : ''}</td><td>${U.titleCase(c.race)} ${K.className(c.origin || c.job)}</td><td>Lv ${S.level(c)}</td>
+            return `<tr class="${on ? 'cur' : 'dim'}"><td>${charPortrait(c, 24)}</td><td>${c.name}${tr ? ` <span class="pill accent"${tip(`${tr.name}: ${tr.desc}`)}>${tr.name}</span>` : ''}</td><td>${U.titleCase(c.race)} ${K.className(S.an(s, 'a_echo_veterans') ? c.job : (c.origin || c.job))}</td><td>Lv ${S.level(c)}</td>
                 <td><button class="small ${on ? 'on' : ''}" data-act="collapseKeep" data-c="${c.id}" ${!on && collapseKeep.length >= cap ? 'disabled' : ''}>${on ? '✔ Keep' : 'Keep'}</button></td></tr>`;
         }).join('');
-        modal(`<h2>Collapse the Rift?</h2><p>You will gain <b class="accent">${M.collapseGain(s)}</b> Rift Shards and restart from the Wild Frontiers.</p>
-            <h3>Who stays? <span class="dim">${collapseKeep.length}/${cap}</span></h3>
-            <p class="dim">Kept adventurers return to their Tier 1 class with their name, race and trait${mem ? `, keeping ${mem}% of their combat XP (Veteran Memory)` : ', starting again from Lv 1'}. Everyone else leaves.</p>
-            <table class="t">${rows}</table>
-            <div class="row-flex" style="margin-top:10px"><button class="primary" data-act="collapseYes" ${collapseKeep.length ? '' : 'disabled'}>Collapse</button><button data-act="closeModal">Cancel</button></div>`);
+    }
+    function keepNote(s) {
+        const mem = S.up(s, 'c_memory') * 10, vet = S.an(s, 'a_echo_veterans') > 0;
+        return `<p class="dim">Kept adventurers ${vet ? 'keep their class (Echo Veterans)' : 'return to their Tier 1 class'} with their name, race and trait${mem ? `, keeping ${mem}% of their combat XP (Veteran Memory)` : ', starting again from Lv 1'}. Everyone else leaves.</p>`;
+    }
+    function collapseModal() {
+        const s = st(), P = s.persist, cap = keepCap();
+        const rows = keepRows(s, cap);
+        const chOpts = Object.keys(D.CHALLENGES).filter(k => !M.challengeLock(s, k));
+        const chPick = chOpts.length ? `<h3>Rift Challenge <span class="dim">optional</span></h3><div class="row-flex"><select data-change="collapseChallenge"><option value="">None: a normal run</option>${chOpts.map(k => `<option value="${k}" ${collapseOpts.challenge === k ? 'selected' : ''}>${P.challenges[k] ? '✔ ' : ''}${D.CHALLENGES[k].name}: ${D.CHALLENGES[k].desc}</option>`).join('')}</select></div>
+            ${collapseOpts.challenge ? `<p class="dim">Goal: slay the ${D.CHAINS[D.CHALLENGES[collapseOpts.challenge].goal].name} chain's boss. Reward: <span class="good">${D.CHALLENGES[collapseOpts.challenge].rewardDesc}</span>.</p>` : ''}` : '';
+        const relicPick = D.milestone(P, 'm_relic') && s.relics.length ? `<h3>Pocketed Relic <span class="dim">keep one</span></h3><div class="row-flex"><select data-change="collapseRelic"><option value="">None</option>${[...new Set(s.relics)].map(k => `<option value="${k}" ${collapseOpts.relic === k ? 'selected' : ''}>${C.relics[k]?.name || k}</option>`).join('')}</select></div>` : '';
+        const gain = M.collapseGain(s);
+        modal(`<h2>Collapse the Rift?</h2><p>You will gain <b class="accent">${gain}</b> Rift Shards and restart from the Wild Frontiers.</p>
+            <h3>Who stays? <span class="dim">${collapseKeep.length}/${cap}</span></h3>${keepNote(s)}
+            <table class="t">${rows}</table>${chPick}${relicPick}
+            <div class="row-flex" style="margin-top:10px"><button class="primary" data-act="collapseYes" ${collapseKeep.length && (gain > 0 || collapseOpts.challenge) ? '' : 'disabled'}>${collapseOpts.challenge ? 'Collapse into the challenge' : 'Collapse'}</button><button data-act="closeModal">Cancel</button></div>`);
+    }
+    // Sever dialog: choose the new anchor site, a keepsake node and who stays.
+    let severOpts = {};
+    function severModal() {
+        const s = st(), P = s.persist, cap = keepCap();
+        const sites = M.siteOptions(s);
+        if (!sites.includes(severOpts.site)) severOpts.site = null;
+        const siteCards = sites.map(ch => {
+            const site = D.ANCHOR_SITES[ch], on = severOpts.site === ch, lv = P.sites[ch] || 0;
+            return `<div class="card" style="border-color:${on ? 'var(--gold)' : D.CHAINS[ch].color}"><div class="head"><span class="nm" style="color:${D.CHAINS[ch].color}">${site.name}</span>${lv ? `<span class="pill">old ×${lv}</span>` : ''}</div>
+                <div class="desc">${site.boonDesc}.<br>${D.CHAINS[ch].name} realms: +${D.ANCHORED_REALM_BONUS * 100}% loot & mastery XP.<br><span class="dim">When you later leave: ${site.levelDesc} for good.</span></div>
+                <button class="small ${on ? 'on' : ''}" data-act="severSite" data-k="${ch}">${on ? '✔ Chosen' : 'Drop it here'}</button></div>`;
+        }).join('');
+        const ks = M.keepsakeOptions(s);
+        const ksPick = `<select data-change="severKeepsake"><option value="">None</option>${ks.map(k => `<option value="${k}" ${severOpts.keepsake === k ? 'selected' : ''}>${D.COLLAPSE_UPGRADES[k].name} (${S.up(s, k)}/${D.COLLAPSE_UPGRADES[k].max})</option>`).join('')}</select>`;
+        const refund = Math.floor(M.scarSpent(s) * 0.15 * S.an(s, 'a_scar_memory'));
+        modal(`<h2>⚓ Sever the Anchor?</h2><p>You gain <b style="color:#7fb7ff">+${M.severGain(s)}</b> Anchor Echoes. The Rift Scar, your Rift Shards and your best collapse value are wiped${refund ? ` (Scar Memory gives back <b class="accent">${refund}</b> shards)` : ''}, and a new run begins. Your next ${D.FREEFALL_COLLAPSES} collapses pay double shards.</p>
+            ${P.site ? `<p class="dim">The ${D.ANCHOR_SITES[P.site].name} becomes an Old Anchorage: ${D.ANCHOR_SITES[P.site].levelDesc} for good.</p>` : ''}
+            <h3>Where does the new anchor drop?</h3><div class="grid">${siteCards || '<p class="bad">No other conquered chain to anchor in.</p>'}</div>
+            <h3>Keepsake <span class="dim">one Scar node survives at its level</span></h3><div class="row-flex">${ksPick}</div>
+            <h3>Who stays? <span class="dim">${collapseKeep.length}/${cap}</span></h3>${keepNote(s)}<table class="t">${keepRows(s, cap)}</table>
+            <div class="row-flex" style="margin-top:10px"><button class="primary" data-act="severYes" ${severOpts.site && collapseKeep.length ? '' : 'disabled'}>Sever</button><button data-act="closeModal">Cancel</button></div>`);
     }
 
     // ── Settings ─────────────────────────────────────────────────────────────
@@ -1392,12 +1505,19 @@ ${U.fmt(h.g)} gold per hour`)}><rect x="${(X(h.t) - bw / 2).toFixed(1)}" y="${T}
             case 'equipAll': { const got = M.act.equipAll(s); toast(got.length ? `Equipped: ${got.slice(0, 6).join('; ')}${got.length > 6 ? ` and ${got.length - 6} more` : ''}.` : 'Nothing in the stash is an upgrade for anyone.'); break; }
             case 'readTome': { const r = M.act.readTome(s, cid); if (r) toast(r); break; }
             case 'sell': { const have = Math.floor(s.resources[d.k] || 0); const n = d.n === 'all' ? have : d.n === 'half' ? Math.floor(have / 2) : +d.n; const g = M.act.sell(s, d.k, n); if (g) toast(`Sold for ${U.fmt(g)} gold.`, 'gold'); break; }
-            case 'collapse': collapseKeep = s.roster.slice(0, keepCap()).map(c => c.id); collapseModal(); return;
-            case 'collapseKeep': { const i = collapseKeep.indexOf(cid); if (i >= 0) collapseKeep.splice(i, 1); else if (collapseKeep.length < keepCap()) collapseKeep.push(cid); collapseModal(); return; }
-            case 'collapseYes': { const ns = M.collapse(s, collapseKeep); RR.main.replaceState(ns); closeModal(); tab = 'collapse'; laneSig = ''; toast('The rift collapses… and reforms.', 'gold'); break; }
+            case 'collapse': collapseKeep = s.roster.slice(0, keepCap()).map(c => c.id); collapseOpts = {}; modalKind = 'collapse'; collapseModal(); return;
+            case 'enterChallenge': collapseKeep = s.roster.slice(0, keepCap()).map(c => c.id); collapseOpts = { challenge: d.k }; modalKind = 'collapse'; collapseModal(); return;
+            case 'collapseKeep': { const i = collapseKeep.indexOf(cid); if (i >= 0) collapseKeep.splice(i, 1); else if (collapseKeep.length < keepCap()) collapseKeep.push(cid); (modalKind === 'sever' ? severModal : collapseModal)(); return; }
+            case 'sever': collapseKeep = s.roster.slice(0, keepCap()).map(c => c.id); severOpts = {}; modalKind = 'sever'; severModal(); return;
+            case 'severSite': severOpts.site = d.k; severModal(); return;
+            case 'severYes': { const ns = M.sever(s, { site: severOpts.site, keepsake: severOpts.keepsake, keepIds: collapseKeep }); if (typeof ns === 'string') { err(ns); return; } RR.main.replaceState(ns); closeModal(); tab = 'collapse'; laneSig = ''; scarSel = null; toast('The anchor is cut. The rift drifts… and catches somewhere new.', 'gold'); break; }
+            case 'aup': err(M.buyAnchorUpgrade(s, d.k)); break;
+            case 'autoCollapse': s.persist.autoCollapse.on = !s.persist.autoCollapse.on; break;
+            case 'ledger': s.settings.ledger = !s.settings.ledger; break;
+            case 'collapseYes': { const ns = M.collapse(s, collapseKeep, collapseOpts); RR.main.replaceState(ns); closeModal(); tab = 'collapse'; laneSig = ''; toast('The rift collapses… and reforms.', 'gold'); break; }
             case 'cup': err(M.buyCollapseUpgrade(s, d.k)); break;
             case 'scarNode': scarSel = scarSel === d.k ? null : d.k; break;
-            case 'attune': err(M.attuneKeystone(s, d.k || null)); break;
+            case 'attune': err(M.attuneKeystone(s, d.k || null, false, +(d.slot || 1))); break;
             case 'closeModal': closeModal(); break;
             case 'credits': modal(renderCredits()); return;
             case 'save': S.save(s); toast('Saved.'); break;
@@ -1428,6 +1548,10 @@ ${U.fmt(h.g)} gold per hour`)}><rect x="${(X(h.t) - bw / 2).toFixed(1)}" y="${T}
             case 'brew': s.brewTargets[d.k] = Math.max(0, Math.floor(+t.value || 0)); break;
             case 'vol': s.settings[d.k] = +t.value; applyAudio(); break;
             case 'sellLimit': s.sellLimits[d.k] = t.value === '' ? null : Math.max(0, Math.floor(+t.value)); break;
+            case 'collapseChallenge': collapseOpts.challenge = t.value || null; collapseModal(); return;
+            case 'collapseRelic': collapseOpts.relic = t.value || null; collapseModal(); return;
+            case 'severKeepsake': severOpts.keepsake = t.value || null; severModal(); return;
+            case 'autoPct': s.persist.autoCollapse.pct = U.clamp(Math.floor(+t.value || 0), 0, 500); break;
         }
         refresh(true);
     }

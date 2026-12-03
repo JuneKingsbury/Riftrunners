@@ -75,8 +75,10 @@ RR.sim = (function () {
             resonance = 1 + 0.15 * chains.size;
         }
         const wl = S.weather(s, D.REALMS[run.realm].chain).loot || 1;
-        return wl * tm.lootMult * m.loot * (1 + 0.01 * (ms - 1)) * (1 + find) * (run.elixir ? 1.5 : 1) * resonance * (1 + run.pressure.bonus);
+        return wl * tm.lootMult * m.loot * (1 + 0.01 * (ms - 1)) * (1 + find) * (run.elixir ? 1.5 : 1) * resonance * (1 + run.pressure.bonus) * anchoredBonus(s, run.realm);
     }
+    // The chain the anchor sits in (Sever the Anchor) gives its realms extra loot and mastery XP.
+    function anchoredBonus(s, realm) { return s.persist.site && D.REALMS[realm]?.chain === s.persist.site ? 1 + D.ANCHORED_REALM_BONUS : 1; }
 
     // ── Items & relic drops ──────────────────────────────────────────────────
     const ITEMS_BY_RARITY = {};
@@ -257,7 +259,7 @@ RR.sim = (function () {
         actMods.maxHp = (actMods.maxHp || 0) + 6 * ord; actMods.atk = (actMods.atk || 0) + ord; actMods.mat = (actMods.mat || 0) + ord;
         const pHp = (pl >= 4 ? 1.15 : 1) * (pl >= 5 ? 1.15 : 1), pAtk = (pl >= 4 ? 1.08 : 1) * (pl >= 5 ? 1.08 : 1), pDef = pl >= 4 ? 1.08 : 1;
         const hard = extra.leader && pl >= 1 ? { hp: 1.3, atk: 1.15 } : { hp: 1, atk: 1 };
-        const w = S.weather(s, realm.chain); hard.hp *= w.enemyHp || 1; hard.atk *= w.enemyAtk || 1;
+        const w = S.weather(s, realm.chain), x = S.metaMods(s); hard.hp *= (w.enemyHp || 1) * x.enemyHp; hard.atk *= (w.enemyAtk || 1) * x.enemyAtk;
         return {
             actMods,
             mult: { maxHp: realm.power * tm.hpMult * run.enemyHp * pHp * hard.hp, atk: realm.power * tm.dmgMult * pAtk * hard.atk, mat: realm.power * tm.dmgMult * pAtk * hard.atk, def: tm.defMult * pDef, mdf: tm.defMult * pDef },
@@ -314,8 +316,8 @@ RR.sim = (function () {
 
     function makeBoss(s, run) {
         const realm = D.REALMS[run.realm], tm = D.tierMods(run.tier), pl = run.pressureLevel;
-        const w = S.weather(s, realm.chain);
-        const hard = (pl >= 1 ? 1.3 : 1) * (w.enemyHp || 1), hardAtk = (pl >= 1 ? 1.15 : 1) * (w.enemyAtk || 1);
+        const w = S.weather(s, realm.chain), x = S.metaMods(s);
+        const hard = (pl >= 1 ? 1.3 : 1) * (w.enemyHp || 1) * x.enemyHp, hardAtk = (pl >= 1 ? 1.15 : 1) * (w.enemyAtk || 1) * x.enemyAtk;
         const phases = realm.boss.phases.map(ph => ({
             maxHp: Math.round(ph.hp * 1.6 * tm.hpMult * run.enemyHp * hard), atk: (ph.damage / 2 + 5) * tm.dmgMult * hardAtk, mat: (ph.damage / 2 + 4) * tm.dmgMult * hardAtk,
             dr: ph.dr || 0, sprite: ph.sprite, abilities: ph.abilities || [],
@@ -499,6 +501,23 @@ RR.sim = (function () {
         if (Math.random() < D.DROPS.bossRelic) rollRelic(s, p, 'boss');
         plog(p, `${realm.boss.name} defeated!`, 'success'); cue('level_up', { semitones: -3 });
         run.bossDown = true;
+        if (s.challenge && D.CHALLENGES[s.challenge]?.goal === realm.chain) completeChallenge(s);
+    }
+    // ── Rift Challenges ──
+    function challengeLock(s, key) {
+        const c = D.CHALLENGES[key]; if (!c) return 'No such challenge.';
+        if (c.unlock.collapses && s.persist.collapses < c.unlock.collapses) return `Collapse the rift ${c.unlock.collapses} time${c.unlock.collapses > 1 ? 's' : ''} first.`;
+        if (c.unlock.boss && !S.bossSlain(s, c.unlock.boss)) return `${S.chainGateText(c.unlock.boss)} first.`;
+        return null;
+    }
+    function completeChallenge(s) {
+        const key = s.challenge, c = D.CHALLENGES[key];
+        const first = !s.persist.challenges[key];
+        s.persist.challenges[key] = true;
+        s.challenge = null;
+        S.addLog(s, `⚑ Rift Challenge complete: ${c.name}! ${first ? `Permanent reward: ${c.rewardDesc}.` : 'Already earned, but well done.'} The restriction lifts.`, 'story');
+        cue('project');
+        while (s.parties.length < S.maxParties(s)) s.parties.push(S.makeParty(s, s.parties.length));
     }
 
     // ── Non-combat nodes ─────────────────────────────────────────────────────
@@ -674,9 +693,10 @@ RR.sim = (function () {
         const rs = realmStats(s, run.realm);
         rs.clears++;
         rs.maxTier = Math.max(rs.maxTier, run.tier);
-        rs.unlockedTier = Math.min(D.MAX_TIER, Math.max(rs.unlockedTier, run.tier + 1));
+        rs.maxPressure = Math.max(rs.maxPressure || 0, run.pressureLevel || 0);
+        rs.unlockedTier = Math.min(S.maxTier(s), Math.max(rs.unlockedTier, run.tier + 1));
         const ms = mastery(s, run.realm);
-        ms.xp += realm.difficulty * Math.sqrt(run.tier) * (S.proj(s, 'p_mastery_insight') ? 2 : 1) * (1 + run.pressure.bonus);
+        ms.xp += realm.difficulty * Math.sqrt(run.tier) * (S.proj(s, 'p_mastery_insight') ? 2 : 1) * (1 + run.pressure.bonus) * anchoredBonus(s, run.realm);
         while (ms.level < 99 && ms.xp >= masteryNeed(ms.level)) { ms.xp -= masteryNeed(ms.level); ms.level++; plog(p, `${realm.name} mastery ${ms.level}!`, 'success'); }
         // Rift Pressure: beating a boss at your highest pressure opens the next one.
         if (run.bossDown && run.pressureLevel >= s.pressureUnlocked && s.pressureUnlocked < D.PRESSURE.length - 1) {
@@ -818,7 +838,7 @@ RR.sim = (function () {
     }
 
     function glintInterval(s) {
-        const mult = (S.proj(s, 'p_glint_lure') ? 1.4 : 1) * (1 + 0.25 * S.up(s, 'c_glint') + 0.15 * S.up(s, 'b_chronicler')) * (S.ks(s, 'k_borrowed_time') ? 0.5 : 1);
+        const mult = (S.proj(s, 'p_glint_lure') ? 1.4 : 1) * (1 + 0.25 * S.up(s, 'c_glint') + 0.15 * S.up(s, 'b_chronicler')) * (S.ks(s, 'k_borrowed_time') ? 0.5 : 1) * S.metaMods(s).glint;
         return U.rand(75, 160) / mult;
     }
 
@@ -861,8 +881,9 @@ RR.sim = (function () {
         return s.incomeLog.reduce((a, e) => a + e.g, 0) / span;
     }
 
+    function marketClosed(s) { return !!(s.challenge && D.CHALLENGES[s.challenge]?.malus.noMarket); }
     function updateMerchant(s) {
-        if (!S.proj(s, 'p_merchant')) return;
+        if (!S.proj(s, 'p_merchant') || marketClosed(s)) return;
         for (const k in s.sellLimits) {
             const lim = s.sellLimits[k];
             if (lim === null || lim === undefined || lim < 0) continue;
@@ -872,6 +893,7 @@ RR.sim = (function () {
     }
 
     function sell(s, key, amt) {
+        if (marketClosed(s)) return 0;
         amt = Math.min(Math.floor(s.resources[key] || 0), amt);
         if (amt <= 0) return 0;
         const price = D.RESOURCES[key].sell * S.mods(s).sell;
@@ -912,6 +934,14 @@ RR.sim = (function () {
         if (h.length > 240) h.shift();
     }
 
+    // Quartermaster's Ledger (collapse milestone): buys affordable projects, cheapest first.
+    function updateLedger(s) {
+        if (!s.settings.ledger || !D.milestone(s, 'm_ledger')) return;
+        const avail = Object.keys(s.projects).filter(k => s.projects[k] === 'available' && canAfford(s, D.PROJECTS[k].cost))
+            .sort((a, b) => (D.PROJECTS[a].cost.gold || 0) - (D.PROJECTS[b].cost.gold || 0));
+        if (avail.length) act.buyProject(s, avail[0]);
+    }
+
     // ── Main step ────────────────────────────────────────────────────────────
     let slowAcc = 0;
     function step(s, dt, realDt = dt) {
@@ -923,7 +953,7 @@ RR.sim = (function () {
         for (const o of s.opportunities.slice()) { o.remaining -= realDt; if (o.remaining <= 0) resolveOpportunity(s, o.id, null, true); }
         updateGlints(s, dt, realDt);
         slowAcc += dt;
-        if (slowAcc >= 1) { slowAcc = 0; updateWeather(s); updateAchievements(s); sampleIncome(s); updateProjects(s); updateMerchant(s); checkRealmUnlocks(s); }
+        if (slowAcc >= 1) { slowAcc = 0; updateWeather(s); updateAchievements(s); sampleIncome(s); updateProjects(s); updateLedger(s); updateMerchant(s); checkRealmUnlocks(s); }
     }
 
     // ── Gear helpers ─────────────────────────────────────────────────────────
@@ -1090,6 +1120,7 @@ RR.sim = (function () {
             return null;
         },
         buy(s, key, amt) {
+            if (marketClosed(s)) return 'The Market is closed to you (Rift Challenge).';
             const price = buyPrice(s, key); if (!price) return 'Not for sale.';
             amt = Math.min(amt, Math.floor((s.resources.gold || 0) / price));
             if (amt <= 0) return 'Not enough gold.';
@@ -1247,46 +1278,82 @@ RR.sim = (function () {
 
     // ── Rift Collapse ────────────────────────────────────────────────────────
     // Parts of the collapse value (unrounded), shared by collapseValue and the UI tooltip.
+    // Rift Pressure counts: each realm's depth grows 15% per pressure level you've cleared it at.
+    const PRESSURE_VALUE = 0.15;
     function collapseBreakdown(s) {
-        let depth = 0;
-        for (const k in s.realmStats) depth += (s.realmStats[k].maxTier || 0) * D.REALMS[k].difficulty;
+        let base = 0, pressure = 0;
+        for (const k in s.realmStats) {
+            const rs = s.realmStats[k], d = (rs.maxTier || 0) * D.REALMS[k].difficulty;
+            base += d; pressure += d * PRESSURE_VALUE * (rs.maxPressure || 0);
+        }
         const bosses = Object.keys(s.persist.bestiary).filter(k => k.startsWith('boss_')).length;
         const gold = Math.log10(Math.max(1, s.stats.lifetime.gold || 0));
-        return { depth: depth / 3, bosses: bosses * 4, bossCount: bosses, gold: gold * 1.5, lifetimeGold: s.stats.lifetime.gold || 0 };
+        const mult = S.metaMods(s).collapse;
+        return { depth: base / 3, pressure: pressure / 3, bosses: bosses * 4, bossCount: bosses, gold: gold * 1.5, lifetimeGold: s.stats.lifetime.gold || 0, mult };
     }
-    function collapseValue(s) { const b = collapseBreakdown(s); return Math.floor(b.depth + b.bosses + b.gold); }
+    function collapseValue(s) { const b = collapseBreakdown(s); return Math.floor((b.depth + b.pressure + b.bosses + b.gold) * b.mult); }
+    // Shard payout multiplier: Shard Echo, and Freefall (double shards for a few collapses after a sever).
+    function shardMult(s) { return (1 + 0.25 * S.an(s, 'a_shard_echo')) * (s.persist.freefall > 0 ? 2 : 1); }
     // Cookie Clicker style: you only gain shards for beating your best-ever collapse value.
-    function collapseGain(s) { return Math.max(0, collapseValue(s) - (s.persist.bestCollapseValue || 0)); }
+    function collapseGain(s) { return Math.floor(Math.max(0, collapseValue(s) - (s.persist.bestCollapseValue || 0)) * shardMult(s)); }
+    // Adventurers that may survive a collapse or sever.
+    function keepCap(P) { return S.rosterCap(S.newRun(P)) + ((P.anchor || {}).a_echo_veterans ? 1 : 0); }
 
-    // keepIds: adventurers chosen to survive (up to the new run's roster cap). Defaults to the first ones.
-    function collapse(s, keepIds = null) {
-        const gain = collapseGain(s);
+    // Build the next run from the old one. Shared by collapse and sever (persist is already updated).
+    // opts: { challenge, relic }
+    function rebuildRun(s, keepIds, opts = {}) {
         const P = s.persist;
-        P.riftShards += gain; P.lifetimeShards += gain; P.collapses++;
-        P.bestCollapseValue = Math.max(P.bestCollapseValue || 0, collapseValue(s));
         const keep = S.up(s, 'c_memory') * 0.1;
         const keepAuto = S.up(s, 'c_automation') > 0;
+        const veterans = S.an(s, 'a_echo_veterans') > 0;
         const ns = S.newRun(P);
         ns.settings = s.settings;
-        // The chosen adventurers (up to the base roster cap) stay, back in their Tier 1 class.
+        if (opts.challenge && !challengeLock(s, opts.challenge)) ns.challenge = opts.challenge;
+        // The chosen adventurers stay. They go back to their Tier 1 class unless Echo Veterans keeps their Tier 2 one.
         ns.nextCharId = s.nextCharId;
         const chosen = keepIds ? s.roster.filter(c => keepIds.includes(c.id)) : [];
-        for (const old of (chosen.length ? chosen : s.roster).slice(0, S.rosterCap(ns))) {
+        for (const old of (chosen.length ? chosen : s.roster).slice(0, keepCap(P))) {
             const c = S.makeCharacter(ns, old.origin || old.job, old.race);
             Object.assign(c, { id: old.id, name: old.name, look: old.look, xp: old.xp * keep, trait: old.trait });
+            if (veterans && old.origin) { c.origin = old.origin; c.job = old.job; c.row = old.row; }
             K.autoSpend(c);
             ns.roster.push(c);
         }
         if (keepAuto) for (const k of ['p_field_medic', 'p_forward_march', 'p_quartermaster']) if (s.projects[k] === 'done') ns.projects[k] = 'done';
+        // Collapse milestones: a pocketed relic, and worn gravel paths.
+        if (D.milestone(P, 'm_relic') && opts.relic && s.relics.includes(opts.relic)) ns.relics.push(opts.relic);
+        if (D.milestone(P, 'm_gravel') && s.campFloors) { ns.campFloors = {}; for (const k in s.campFloors) if (s.campFloors[k] > 0) ns.campFloors[k] = 1; }
         ns.parties = [S.makeParty(ns, 0)];
         while (ns.parties.length < S.maxParties(ns)) ns.parties.push(S.makeParty(ns, ns.parties.length));
         ns.parties[0].members = ns.roster.slice(0, S.partyCap(ns)).map(c => c.id);
         ns.parties.forEach((q, i) => { if (s.parties[i]?.beasts) q.beasts = Object.assign({}, s.parties[i].beasts); });   // beasts stay with their banners
         ns.parties[0].realm = 'wild_frontiers';
         ns.stats.lifetime = {};
-        S.addLog(ns, `The rift collapses and re-forms. You gained ${gain} Rift Shards. (Collapse #${P.collapses})`, 'story');
         return ns;
     }
+
+    // keepIds: adventurers chosen to survive (up to keepCap). opts: { challenge, relic }.
+    function collapse(s, keepIds = null, opts = {}) {
+        const gain = collapseGain(s);
+        const P = s.persist;
+        P.riftShards += gain; P.lifetimeShards += gain; P.anchorShards = (P.anchorShards || 0) + gain; P.collapses++;
+        P.bestCollapseValue = Math.max(P.bestCollapseValue || 0, collapseValue(s));
+        if (P.freefall > 0) P.freefall--;
+        const ns = rebuildRun(s, keepIds, opts);
+        S.addLog(ns, `The rift collapses and re-forms. You gained ${gain} Rift Shards. (Collapse #${P.collapses})`, 'story');
+        if (ns.challenge) S.addLog(ns, `⚑ Rift Challenge: ${D.CHALLENGES[ns.challenge].name}. ${D.CHALLENGES[ns.challenge].desc} Slay the ${D.CHAINS[D.CHALLENGES[ns.challenge].goal].name} chain's boss to complete it.`, 'warn');
+        return ns;
+    }
+    // Self-Collapsing Rift (echo upgrade): collapse on its own once the value beats your best by the chosen %.
+    function autoCollapseDue(s) {
+        const P = s.persist, ac = P.autoCollapse;
+        if (!S.an(s, 'a_auto_collapse') || !ac?.on || s.challenge || s.needsClass) return false;
+        const best = P.bestCollapseValue || 0, v = collapseValue(s);
+        return collapseGain(s) > 0 && v - best >= Math.max(1, best * (ac.pct || 0) / 100);
+    }
+    // Who an automatic collapse keeps: the highest-level adventurers.
+    function autoKeepIds(s) { return s.roster.slice().sort((a, b) => b.xp - a.xp).slice(0, keepCap(s.persist)).map(c => c.id); }
+
     // Why a collapse-tree node can't be bought right now (null if it can). Ignores the shard cost.
     function nodeLock(s, key) {
         const u = D.COLLAPSE_UPGRADES[key];
@@ -1308,26 +1375,89 @@ RR.sim = (function () {
         // Start-of-run grants also pay out now, so buying mid-run isn't wasted until the next collapse.
         if (key === 'c_headstart') { s.resources.gold += 500; s.resources.wood += 100; s.resources.stone += 100; }
         if (key === 'c_barracks') { s.projects.p_second_company = 'done'; s.projects.p_squad_4 = 'done'; while (s.parties.length < S.maxParties(s)) s.parties.push(S.makeParty(s, s.parties.length)); }
-        // Your first keystone attunes itself. Later ones wait for you to switch.
+        // Your first keystone attunes itself (and a second one fills the twin slot). Later ones wait for you to switch.
         if (u.kind === 'keystone' && !s.persist.keystone) attuneKeystone(s, key, true);
+        else if (u.kind === 'keystone' && S.an(s, 'a_twin_keystone') && !s.persist.keystone2) attuneKeystone(s, key, true, 2);
         return null;
     }
-    // Only one keystone is active at a time. Switching is allowed once per run, so you
-    // can't flip a keystone on for its upside and off before its downside bites.
-    function attuneKeystone(s, key, free = false) {
-        const P = s.persist;
+    // Keystone switches allowed per run: once, or twice with the Fickle Attunement milestone.
+    function swapsLeft(s) { return (D.milestone(s, 'm_swap') ? 2 : 1) - (s.keystoneSwaps || 0); }
+    // Keystones are exclusive: one slot (two with Twin Keystone). Switching costs one of this run's swaps,
+    // so you can't flip a keystone on for its upside and off before its downside bites.
+    function attuneKeystone(s, key, free = false, slot = 1) {
+        const P = s.persist, field = slot === 2 ? 'keystone2' : 'keystone';
+        if (slot === 2 && !S.an(s, 'a_twin_keystone')) return 'Needs the Twin Keystone echo upgrade.';
         if (key && !(D.COLLAPSE_UPGRADES[key]?.kind === 'keystone' && S.up(s, key) > 0)) return 'You don\'t own that keystone.';
-        if (P.keystone === key) return null;
-        if (!free && P.keystone && s.keystoneSwapped) return 'You already changed keystones this run. Collapse to change again.';
-        if (!free && P.keystone) s.keystoneSwapped = true;
-        P.keystone = key;
+        if (P[field] === key) return null;
+        const other = slot === 2 ? 'keystone' : 'keystone2';
+        if (key && P[other] === key) return 'That keystone is already attuned in the other slot.';
+        if (!free && P[field] && swapsLeft(s) <= 0) return 'No keystone switches left this run. Collapse to switch again.';
+        if (!free && P[field]) s.keystoneSwaps = (s.keystoneSwaps || 0) + 1;
+        P[field] = key;
         if (key === 'k_mercenary_crown') { s.projects.p_second_company = 'done'; s.projects.p_third_company = 'done'; while (s.parties.length < S.maxParties(s)) s.parties.push(S.makeParty(s, s.parties.length)); }
+        return null;
+    }
+
+    // ── Sever the Anchor ─────────────────────────────────────────────────────
+    function severGain(s) { return D.severGainFor(s.persist.anchorShards || 0); }
+    // Shards needed for the next echo (for the UI).
+    function nextEchoAt(s) { const g = severGain(s); return Math.ceil(100 * Math.pow((g + 1) / 3, 2)); }
+    function severLock(s) {
+        if (!S.bossSlain(s, 'chaos')) return 'Slay the Unraveling chain\'s boss first.';
+        if ((s.persist.anchorShards || 0) < D.SEVER_MIN_SHARDS) return `Earn ${D.SEVER_MIN_SHARDS} Rift Shards since your last sever first (${s.persist.anchorShards || 0} so far).`;
+        return null;
+    }
+    // Sites the next anchor may be dropped in: conquered chains, not the current one.
+    function siteOptions(s) { return D.CHAIN_ORDER.filter(ch => D.ANCHOR_SITES[ch] && S.bossSlain(s, ch) && ch !== s.persist.site); }
+    // Regular or bridge Scar nodes that can be carried through as a keepsake.
+    function keepsakeOptions(s) { return Object.keys(s.persist.upgrades).filter(k => { const u = D.COLLAPSE_UPGRADES[k]; return u && S.up(s, k) > 0 && u.kind !== 'keystone' && u.kind !== 'deep'; }); }
+    function scarSpent(s) {
+        let n = 0;
+        for (const k in s.persist.upgrades) { const u = D.COLLAPSE_UPGRADES[k]; if (u) for (let l = 0; l < s.persist.upgrades[k]; l++) n += u.cost(l); }
+        return n;
+    }
+    // opts: { site, keepsake, keepIds }. Returns the new run state (or an error string).
+    function sever(s, opts = {}) {
+        const lock = severLock(s); if (lock) return lock;
+        const sites = siteOptions(s);
+        if (!sites.includes(opts.site)) return 'Choose where to drop the new anchor.';
+        const P = s.persist, gain = severGain(s);
+        const refund = Math.floor(scarSpent(s) * 0.15 * S.an(s, 'a_scar_memory'));
+        const keepsake = keepsakeOptions(s).includes(opts.keepsake) ? opts.keepsake : null;
+        const keptLv = keepsake ? S.up(s, keepsake) : 0;
+        P.echoes += gain; P.lifetimeEchoes += gain; P.severs++;
+        // The site you leave becomes an Old Anchorage.
+        if (P.site) P.sites[P.site] = (P.sites[P.site] || 0) + 1;
+        P.chronicle.unshift({ n: P.severs, site: opts.site, left: P.site, echoes: gain, shards: P.anchorShards, collapses: P.collapses, keepsake, at: Math.floor(P.totalPlaySeconds) });
+        if (P.chronicle.length > 20) P.chronicle.length = 20;
+        P.site = opts.site;
+        P.riftShards = refund; P.anchorShards = 0; P.bestCollapseValue = 0;
+        P.upgrades = keepsake ? { [keepsake]: keptLv } : {};
+        P.keystone = null; P.keystone2 = null;
+        P.freefall = D.FREEFALL_COLLAPSES;
+        const ns = rebuildRun(s, opts.keepIds || null);
+        S.addLog(ns, `⚓ You sever the anchor and drop it in the ${D.ANCHOR_SITES[opts.site].name}. +${gain} Anchor Echoes. The Scar fades${keepsake ? `, all but ${D.COLLAPSE_UPGRADES[keepsake].name}` : ''}.`, 'story');
+        S.addLog(ns, `Freefall: your next ${D.FREEFALL_COLLAPSES} collapses pay double Rift Shards.`, 'project');
+        return ns;
+    }
+    function buyAnchorUpgrade(s, key) {
+        const u = D.ANCHOR_UPGRADES[key]; if (!u) return 'No such upgrade.';
+        const lv = S.an(s, key);
+        if (lv >= u.max) return 'Maxed.';
+        const cost = u.cost(lv);
+        if (s.persist.echoes < cost) return 'Not enough Anchor Echoes.';
+        s.persist.echoes -= cost;
+        s.persist.anchor[key] = lv + 1;
+        // Grants that would otherwise wait for the next run.
+        if (key === 'a_innate_tactics' && s.projects.p_battle_plans !== 'done') s.projects.p_battle_plans = 'done';
+        if (key === 'a_fourth_company') while (s.parties.length < S.maxParties(s)) s.parties.push(S.makeParty(s, s.parties.length));
         return null;
     }
 
     return {
         NODE_GAP, ROUND, OPP_TIMER, step, act, setFx, canStart, runCost, realmStats, mastery, masteryNeed, charById, partyOf, isAway, invMap,
-        jobUnlocked, canAfford, runOf, incomeRate, collapse, collapseGain, collapseValue, collapseBreakdown, buyCollapseUpgrade, nodeLock, attuneKeystone, addRes, pickBrew, oppDef, relicInfo,
+        jobUnlocked, canAfford, runOf, incomeRate, collapse, collapseGain, collapseValue, collapseBreakdown, buyCollapseUpgrade, nodeLock, attuneKeystone, swapsLeft, shardMult, keepCap,
+        challengeLock, completeChallenge, marketClosed, autoCollapseDue, autoKeepIds, severGain, nextEchoAt, severLock, siteOptions, keepsakeOptions, scarSpent, sever, buyAnchorUpgrade, anchoredBonus, addRes, pickBrew, oppDef, relicInfo,
         forecast, staminaRegen, checkChance, beastsUnlocked, beastOf, packBonus, recipeBlocker, craftCost, enchantCostFor, salvageValue, rerollCostFor, buyPrice, contractCost, affixTierOf, bestSmith, discount, lootMultFor,
     };
 })();

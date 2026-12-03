@@ -22,7 +22,12 @@ RR.state = (function () {
 
     function newPersistent() {
         // Survives Rift Collapse.
-        return { riftShards: 0, lifetimeShards: 0, collapses: 0, upgrades: {}, bestiary: {}, mastery: {}, timeShards: 0, totalPlaySeconds: 0, bestCollapseValue: 0, keystone: null, beasts: {}, achievements: {}, life: { runs: 0, bosses: 0, kills: 0, gold: 0, opps: 0 } };
+        return { riftShards: 0, lifetimeShards: 0, collapses: 0, upgrades: {}, bestiary: {}, mastery: {}, timeShards: 0, totalPlaySeconds: 0, bestCollapseValue: 0, keystone: null, beasts: {}, achievements: {}, life: { runs: 0, bosses: 0, kills: 0, gold: 0, opps: 0 },
+            // Rift Challenges completed (key → true). Kept through everything.
+            challenges: {},
+            // Sever the Anchor (second layer). anchorShards: shards earned since the last sever.
+            echoes: 0, lifetimeEchoes: 0, severs: 0, anchorShards: 0, anchor: {}, keystone2: null,
+            site: null, sites: {}, freefall: 0, chronicle: [], autoCollapse: { on: false, pct: 10 } };
     }
 
     function newRun(persist) {
@@ -46,7 +51,11 @@ RR.state = (function () {
         const hs = up.c_headstart || 0;
         s.resources.gold = hs * 500; s.resources.wood = hs * 100; s.resources.stone = hs * 100;
         if (up.c_barracks) { s.projects.p_second_company = 'done'; s.projects.p_squad_4 = 'done'; }
-        if (up.k_mercenary_crown && persist.keystone === 'k_mercenary_crown') { s.projects.p_second_company = 'done'; s.projects.p_third_company = 'done'; }
+        if (up.k_mercenary_crown && attunedIn(persist, 'k_mercenary_crown')) { s.projects.p_second_company = 'done'; s.projects.p_third_company = 'done'; }
+        // Collapse milestones and echo upgrades that hand out a head start.
+        if (D.milestone(persist, 'm_tavern')) s.projects.p_tavern_sign = 'done';
+        if (D.milestone(persist, 'm_workshop')) { s.buildings.forge = 1; s.buildings.alchemy_lab = 1; }
+        if ((persist.anchor || {}).a_innate_tactics) s.projects.p_battle_plans = 'done';
         return s;
     }
 
@@ -140,7 +149,13 @@ RR.state = (function () {
     function up(s, key) { return s.persist.upgrades[key] || 0; }
     // ── Collapse tree helpers ──
     // A keystone only counts while it is the attuned one.
-    function ks(s, key) { return s.persist.keystone === key && up(s, key) > 0; }
+    function ks(s, key) { return attunedIn(s.persist, key) && up(s, key) > 0; }
+    // Twin Keystone (an echo upgrade) opens a second keystone slot.
+    function attunedIn(P, key) { return P.keystone === key || (P.keystone2 === key && !!(P.anchor || {}).a_twin_keystone); }
+    // Echo upgrade level (Sever the Anchor).
+    function an(s, key) { return (s.persist.anchor || {})[key] || 0; }
+    // Highest tier a realm can reach: 15, or deeper with Rift Depths.
+    function maxTier(s) { return D.MAX_TIER + 5 * an(s, 'a_rift_depths'); }
     // Has this chain's boss ever been slain? The bestiary keeps boss kills through collapses.
     // Chains without a boss (the Frontier) open by mastery instead: every realm in it at level 10.
     const GATE_MASTERY = 10;
@@ -167,22 +182,40 @@ RR.state = (function () {
     function treeMods(s) {
         const r = resonance(s), u = k => up(s, k);
         return {
-            loot: (1 + 0.06 * u('c_dividend') + 0.05 * u('c_entropy') + 0.15 * u('b_runic_appraisal') + 0.1 * u('b_wild_paths') + D.RESONANCE.loot * r)
+            loot: (1 + 0.06 * u('c_dividend') + 0.05 * u('c_entropy') + 0.15 * u('b_runic_appraisal') + 0.1 * u('b_wild_paths') + D.RESONANCE.loot * r + 0.04 * u('d_crystal'))
                 * (ks(s, 'k_prism_hoard') ? 1.6 : 1) * (ks(s, 'k_scholars_oath') ? 0.8 : 1) * (ks(s, 'k_rift_gambit') ? 1.5 : 1),
-            gold: (1 + 0.05 * u('c_appraiser') + 0.06 * u('c_dividend') + 0.15 * u('b_mad_court'))
+            gold: (1 + 0.05 * u('c_appraiser') + 0.06 * u('c_dividend') + 0.15 * u('b_mad_court') + 0.03 * u('d_kingdom'))
                 * (ks(s, 'k_mercenary_crown') ? 0.8 : 1) * (ks(s, 'k_rift_gambit') ? 1.5 : 1),
             sell: (1 + 0.1 * u('c_appraiser') + 0.15 * u('b_mad_court')) * (ks(s, 'k_prism_hoard') ? 0.5 : 1),
-            dmg: (1 + 0.05 * u('c_entropy') + 0.1 * u('b_grave_clock') + D.RESONANCE.dmg * r) * (ks(s, 'k_glass_company') ? 1.6 : 1),
+            dmg: (1 + 0.05 * u('c_entropy') + 0.1 * u('b_grave_clock') + D.RESONANCE.dmg * r + 0.04 * u('d_shadow')) * (ks(s, 'k_glass_company') ? 1.6 : 1),
             mat: 1 + 0.05 * u('c_lucid') + 0.2 * u('b_spellblood'),
             mana: 1 + 0.2 * u('c_wellspring'),
-            xp: (1 + 0.1 * u('c_lucid') + 0.05 * u('c_entropy') + 0.15 * u('b_runic_appraisal'))
+            xp: (1 + 0.1 * u('c_lucid') + 0.05 * u('c_entropy') + 0.15 * u('b_runic_appraisal') + 0.04 * u('d_arcane'))
                 * (ks(s, 'k_scholars_oath') ? 1.75 : 1) * (ks(s, 'k_overgrowth') ? 0.75 : 1),
             stamina: (1 + 0.3 * u('b_grave_clock')) * (ks(s, 'k_forced_march') ? 0.7 : 1) * (ks(s, 'k_rift_gambit') ? 0.6 : 1),
-            walk: (1 - 0.1 * u('b_wild_paths')) * (ks(s, 'k_forced_march') ? 0.65 : 1) * (ks(s, 'k_rift_gambit') ? 1.2 : 1),
-            jobs: (1 + 0.15 * u('c_greenthumb')) * (ks(s, 'k_overgrowth') ? 1.75 : 1),
+            walk: (1 - 0.1 * u('b_wild_paths')) * Math.pow(0.98, u('d_scouting')) * (ks(s, 'k_forced_march') ? 0.65 : 1) * (ks(s, 'k_rift_gambit') ? 1.2 : 1),
+            jobs: (1 + 0.15 * u('c_greenthumb') + 0.04 * u('d_verdant')) * (ks(s, 'k_overgrowth') ? 1.75 : 1),
             gather: 1 + 0.25 * u('b_prospector'),     // foraging & smithing only
             carry: u('b_trail_rations') - (ks(s, 'k_glass_company') ? 2 : 0),
         };
+    }
+    // Multipliers from the layers above the Scar: Rift Challenges (the active one's restriction and every
+    // completed one's reward), echo upgrades, Deep nodes that don't fit treeMods, and Anchor Sites.
+    const META_KEYS = ['loot', 'gold', 'sell', 'dmg', 'mat', 'xp', 'stamina', 'walk', 'jobs', 'shardCap', 'glint', 'collapse', 'enemyHp', 'enemyAtk'];
+    function metaMods(s) {
+        const P = s.persist, m = { carry: 0, noCarry: false, noMarket: false, parties: 0 };
+        for (const k of META_KEYS) m[k] = 1;
+        const apply = o => { for (const k in o) { if (k === 'carry') m.carry += o[k]; else if (typeof o[k] === 'boolean') m[k] = m[k] || o[k]; else if (k === 'parties') m.parties = o[k]; else m[k] *= o[k]; } };
+        for (const k in P.challenges || {}) if (D.CHALLENGES[k]) apply(D.CHALLENGES[k].reward);
+        if (s.challenge && D.CHALLENGES[s.challenge]) apply(D.CHALLENGES[s.challenge].malus);
+        const res = 0.1 * an(s, 'a_anchor_resonance') * (P.severs || 0);
+        m.loot *= 1 + res; m.dmg *= 1 + res;
+        if (P.site && D.ANCHOR_SITES[P.site]) apply(D.ANCHOR_SITES[P.site].boon);
+        for (const ch in P.sites || {}) { const site = D.ANCHOR_SITES[ch]; if (site) for (const k in site.level) m[k] *= 1 + site.level[k] * P.sites[ch]; }
+        // Deep nodes outside treeMods.
+        m.shardCap *= 1 + 0.03 * up(s, 'd_void_pact');
+        m.collapse *= 1 + 0.02 * up(s, 'd_chaos');
+        return m;
     }
     function proj(s, key) { return s.projects[key] === 'done'; }
     function buffActive(s, key) { return s.buffs.some(b => b.key === key && b.until > s.time); }
@@ -201,29 +234,33 @@ RR.state = (function () {
     function mods(s) {
         const w = weather(s);
         const g = w.chains ? {} : w;        // global parts only
-        const t = treeMods(s);
+        const t = treeMods(s), x = metaMods(s);
         return {
-            loot: (1 + 0.01 * Object.keys(s.persist.achievements || {}).length) * (buffActive(s, 'scouts') ? 1.3 : 1) * (1 + 0.05 * bld(s, 'vault')) * (1 + 0.2 * up(s, 'c_loot')) * (1 + bestiaryLootBonus(s)) * (buffActive(s, 'frenzy') ? 3 : 1) * t.loot,
-            gold: (1 + 0.04 * bld(s, 'trading_post')) * (g.gold || 1) * t.gold,
-            sell: (1 + 0.05 * bld(s, 'trading_post')) * t.sell,
-            dmg: (1 + 0.15 * up(s, 'c_strength')) * (g.dmg || 1) * t.dmg,
-            mat: (1 + 0.02 * bld(s, 'library') + 0.03 * bld(s, 'mana_well')) * t.mat,
+            loot: (1 + 0.01 * Object.keys(s.persist.achievements || {}).length) * (buffActive(s, 'scouts') ? 1.3 : 1) * (1 + 0.05 * bld(s, 'vault')) * (1 + 0.2 * up(s, 'c_loot')) * (1 + bestiaryLootBonus(s)) * (buffActive(s, 'frenzy') ? 3 : 1) * t.loot * x.loot,
+            gold: (1 + 0.04 * bld(s, 'trading_post')) * (g.gold || 1) * t.gold * x.gold,
+            sell: (1 + 0.05 * bld(s, 'trading_post')) * t.sell * x.sell,
+            dmg: (1 + 0.15 * up(s, 'c_strength')) * (g.dmg || 1) * t.dmg * x.dmg,
+            mat: (1 + 0.02 * bld(s, 'library') + 0.03 * bld(s, 'mana_well')) * t.mat * x.mat,
             manaRegen: (1 + 0.08 * bld(s, 'mana_well')) * (g.mana || 1) * t.mana,
-            xp: (1 + 0.06 * bld(s, 'training_yard')) * (proj(s, 'p_veteran_drills') ? 1.3 : 1) * (buffActive(s, 'drill') ? 1.5 : 1) * (g.xp || 1) * t.xp,
-            stamina: (1 + 0.12 * bld(s, 'bunkhouse')) * (1 + 0.25 * up(s, 'c_stamina')) * t.stamina,
-            walk: Math.pow(0.96, bld(s, 'gathering_circle')) * (1 - 0.1 * up(s, 'c_feet')) * (buffActive(s, 'haste') ? 0.5 : 1) * (buffActive(s, 'teamster') ? 0.7 : 1) * (g.walk || 1) * t.walk,
-            forage: (1 + 0.1 * bld(s, 'herb_garden')) * (w.forage || 1) * t.jobs * t.gather,
-            smith: (1 + 0.1 * bld(s, 'forge')) * t.jobs * t.gather,
-            brew: (1 + 0.1 * bld(s, 'alchemy_lab')) * t.jobs,
-            study: (1 + 0.1 * bld(s, 'library')) * t.jobs,
-            carry: Math.max(0, 3 + Math.floor(bld(s, 'alchemy_lab') / 3) + t.carry),
+            xp: (1 + 0.06 * bld(s, 'training_yard')) * (proj(s, 'p_veteran_drills') ? 1.3 : 1) * (buffActive(s, 'drill') ? 1.5 : 1) * (g.xp || 1) * t.xp * x.xp,
+            stamina: (1 + 0.12 * bld(s, 'bunkhouse')) * (1 + 0.25 * up(s, 'c_stamina')) * t.stamina * x.stamina,
+            walk: Math.pow(0.96, bld(s, 'gathering_circle')) * (1 - 0.1 * up(s, 'c_feet')) * (buffActive(s, 'haste') ? 0.5 : 1) * (buffActive(s, 'teamster') ? 0.7 : 1) * (g.walk || 1) * t.walk * x.walk,
+            forage: (1 + 0.1 * bld(s, 'herb_garden')) * (w.forage || 1) * t.jobs * t.gather * x.jobs,
+            smith: (1 + 0.1 * bld(s, 'forge')) * t.jobs * t.gather * x.jobs,
+            brew: (1 + 0.1 * bld(s, 'alchemy_lab')) * t.jobs * x.jobs,
+            study: (1 + 0.1 * bld(s, 'library')) * t.jobs * x.jobs,
+            carry: x.noCarry ? 0 : Math.max(0, 3 + Math.floor(bld(s, 'alchemy_lab') / 3) + t.carry + x.carry),
         };
     }
     function rosterCap(s) { return 2 + bld(s, 'tavern'); }
     function partyCap(s) { return proj(s, 'p_squad_5') ? 5 : proj(s, 'p_squad_4') ? 4 : 3; }
-    function maxParties(s) { return 1 + (proj(s, 'p_second_company') ? 1 : 0) + (proj(s, 'p_third_company') ? 1 : 0); }
+    function maxParties(s) {
+        if (s.challenge && D.CHALLENGES[s.challenge]?.malus.parties) return D.CHALLENGES[s.challenge].malus.parties;
+        const third = proj(s, 'p_third_company');
+        return 1 + (proj(s, 'p_second_company') ? 1 : 0) + (third ? 1 : 0) + (third && an(s, 'a_fourth_company') ? 1 : 0);
+    }
     function relicSlots(s) { return 2 + (proj(s, 'p_relic_rack') ? 1 : 0); }
-    function shardCap(s) { return BASE_SHARD_CAP * (1 + 0.5 * up(s, 'c_timesiphon')) * (ks(s, 'k_borrowed_time') ? 2 : 1); }
+    function shardCap(s) { return BASE_SHARD_CAP * (1 + 0.5 * up(s, 'c_timesiphon')) * (ks(s, 'k_borrowed_time') ? 2 : 1) * metaMods(s).shardCap; }
     function recruitCost(s) { const n = s.roster.length; return { gold: Math.floor(25 * Math.pow(2.1, n - 1)) }; }
 
     function level(c) { return U.levelFromXp(c.xp); }
@@ -270,6 +307,9 @@ RR.state = (function () {
         const s = Object.assign(base, obj);
         s.persist = Object.assign(newPersistent(), obj.persist || {});
         s.persist.life = Object.assign(newPersistent().life, s.persist.life || {});
+        // Saves from before Sever the Anchor: every shard so far counts toward the first sever.
+        if (obj.persist && obj.persist.anchorShards === undefined) s.persist.anchorShards = s.persist.lifetimeShards || 0;
+        if (s.keystoneSwapped && s.keystoneSwaps === undefined) s.keystoneSwaps = 1;
         s.resources = Object.assign(emptyResources(), obj.resources || {});
         s.stats = Object.assign(base.stats, obj.stats || {});
         for (const p of s.parties) {
@@ -289,6 +329,6 @@ RR.state = (function () {
     return {
         SAVE_KEY, STAMINA_MAX, RACES, SLOTS, APPLICANT_COUNT, rollApplicant, rollApplicants, rollTrait, newGame, newRun, newPersistent, makeCharacter, makeParty, makeItem, rollGearAffixes, rollAffixLine, stash, ownerOf, equippedSet,
         mods, weather, rosterCap, partyCap, maxParties, relicSlots, shardCap, recruitCost, level, skillLevel, charStats, addLog,
-        serialize, save, load, exportSave, importSave, wipeSave, bld, up, ks, bossSlain, chainGateText, resonance, proj, buffActive, current: null,
+        serialize, save, load, exportSave, importSave, wipeSave, bld, up, ks, an, attunedIn, maxTier, metaMods, treeMods, bossSlain, chainGateText, resonance, proj, buffActive, current: null,
     };
 })();

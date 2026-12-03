@@ -75,6 +75,22 @@ Runs average 35–45 s, about 25–60% of which is combat.
 - Effects of the new nodes live in `treeMods()` in state.js and are folded into `mods()`.
 - Dev tools (Settings and Collapse tab, `?dev`): unlock Collapse, +20/+100/+1000 Rift Shards, open all keystones, max tree, refund tree, reset keystone swap, force collapse.
 
+## Collapse expansion & Sever the Anchor (Dec 2026)
+Why: the whole Scar cost 996 shards and collapse value topped out around 900, so collapsing stopped paying once the tree was full. These additions raise that ceiling and add a second reset layer above it.
+- **Pressure in collapse value**: each realm's depth grows 15% per Rift Pressure level it was cleared at (`realmStats.maxPressure`), shown as its own line in the value tooltip.
+- **Collapse milestones** (`COLLAPSE_MILESTONES`, read from `persist.collapses`): 2 Tavern Sign, 3 keep one relic (picked in the collapse modal), 5 camp works keep gravel, 8 Quartermaster's Ledger (an auto-buy toggle in the Projects tab, `settings.ledger`), 12 start with a Forge and an Alchemy Lab, 20 two keystone switches per run (`s.keystoneSwaps`).
+- **Deep nodes** (`d_*`, ring 4, hexagons): one per branch past the keystone. They need the keystone owned, have no cap, and each level costs `30 × 1.25^l`. Resonance ignores them. `d_chaos` raises collapse value, `d_void_pact` raises the Time Shard cap, and the rest live in `treeMods()`.
+- **Rift Challenges** (`CHALLENGES`): you enter one by collapsing, even with 0 shard gain. `s.challenge` holds the run's restriction. Slaying the goal chain's boss calls `completeChallenge`, which lifts the restriction and records `persist.challenges[k]`, whose reward lasts forever. Restrictions and rewards both go through `metaMods()` in state.js. Lone Banner also caps `maxParties`, and Closed Market blocks `sell`/`buy` and the merchant.
+- **Sever the Anchor** (second layer): it unlocks after the Unraveling boss and ≥600 shards earned since the last sever (`persist.anchorShards`). Older saves count all lifetime shards toward it.
+  - Pays `3 × √(shards ÷ 100)` Anchor Echoes.
+  - Wipes the Scar, shards, best value and keystones, then starts a new run through `rebuildRun()`, which it shares with collapse. Keeps milestones, challenges, mastery, bestiary, beasts, achievements and Time Shards.
+  - **Anchor Sites** (`ANCHOR_SITES`): every sever drops the anchor in a conquered chain other than the current one. The site gives a boon everywhere, and +50% loot and mastery XP in its realms. The site you leave becomes an **Old Anchorage** (`persist.sites`) with a small permanent bonus, so rotating sites pays.
+  - **Keepsake**: one regular or bridge node survives at its level. **Freefall**: the next 3 collapses pay double shards. The **Anchor Chronicle** logs past severs.
+  - **Echo upgrades** (`ANCHOR_UPGRADES`, `persist.anchor`): Shard Echo, Innate Tactics, Scar Memory, Rift Depths (max tier 15 → 30 through `S.maxTier`), Echo Veterans (+1 kept adventurer, Tier 2 class kept), Anchor Resonance, Twin Keystone (`persist.keystone2`), Fourth Company, and Self-Collapsing Rift (auto-collapse in `main.js` when value beats best by a set %, never during a challenge).
+- Achievements: Self-Imposed, No Excuses, Cut Loose, Driftwalker.
+- Dev (Collapse tab): +10 Deep levels, +5 collapses, complete the active challenge, unlock Sever, +5 echoes.
+- Untuned: echo prices, site boons and challenge goals are first guesses, and the bot doesn't use any of these systems yet. Sever keeps the bestiary on purpose (decided Dec 2026), so keystones reopen at once and the re-climb goes fast. It also keeps realm mastery. That hasn't been decided yet, and mastery is the lever to pull if Sever feels too soft.
+
 ## Known rough edges
 - Combat balance has only been checked by the bot. Boss realms (Treant, Colossus) wall the bot for a while, which may be too harsh or just right. The bot doesn't use the expansion systems (beasts, tactics, contracts, rerolls) yet.
 - Late-game gold now has sinks, but their prices are first guesses.
@@ -86,7 +102,6 @@ Runs average 35–45 s, about 25–60% of which is combat.
 ## Backlog / expansion ideas
 **Maybe later** (deferred, Nov 2026)
 - Mutators as per-party toggles (Blood Moon: +50% enemy damage, +50% rare loot).
-- A second prestige layer ("Sever the Anchor") that resets Rift Shards for a meta-currency, as in Paperclips' phase shifts. Tactics could become its unlock.
 - Synergies (friend/rival bonuses) from Rifthold's social system, built up by being in the same party.
 - Mastery pool checkpoints (Melvor): spend pooled mastery XP for realm-wide bonuses.
 - A larger "watch" view: click a lane to open a 2× fullscreen diorama with the full combat log.

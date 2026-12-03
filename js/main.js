@@ -14,7 +14,7 @@ RR.main = (function () {
     let last = performance.now();
     let acc = 0;
     let lastSave = 0;
-    let lastUi = 0, lastMusic = 0, musicPick = null, musicSince = 0;
+    let lastUi = 0, lastAuto = 0, lastMusic = 0, musicPick = null, musicSince = 0;
     // Realm track of the featured company (debounced so scrolling doesn't thrash),
     // a season theme when nobody is out, cycling every 20 game minutes.
     function updateMusic(s) {
@@ -87,6 +87,8 @@ RR.main = (function () {
         while (acc >= STEP && steps < 6000) { M.step(s, STEP, realPerStep); acc -= STEP; steps++; }
         if (steps >= 6000) acc = 0;
         if (speed > 1) autoResolvePrompts(s); // catch prompts that opened during this tick's steps
+        // Self-Collapsing Rift (echo upgrade).
+        if (now - lastAuto > 1000) { lastAuto = now; if (M.autoCollapseDue(s)) { const gain = M.collapseGain(s); replaceState(M.collapse(s, M.autoKeepIds(s))); UI.toast(`The rift collapses on its own: +${gain} Rift Shards.`, 'gold'); return; } }
         if (now - lastUi > 150) { lastUi = now; UI.refresh(); }
         if (now - lastSave > 10000) { lastSave = now; S.save(s); }
         if (now - lastMusic > 1000) { lastMusic = now; updateMusic(s); }
@@ -119,13 +121,18 @@ RR.main = (function () {
             if (D.REALMS[r].boss) s.persist.bestiary['boss_' + r] = Math.max(1, s.persist.bestiary['boss_' + r] || 0);
             else if (D.REALMS[r].chain === 'scouting') { const m = M.mastery(s, r); m.level = Math.max(m.level, 10); }   // the Frontier gates on mastery
         }
-        if (k === 'treeMax') for (const key in D.COLLAPSE_UPGRADES) s.persist.upgrades[key] = D.COLLAPSE_UPGRADES[key].max;
+        if (k === 'treeMax') for (const key in D.COLLAPSE_UPGRADES) if (D.COLLAPSE_UPGRADES[key].kind !== 'deep') s.persist.upgrades[key] = D.COLLAPSE_UPGRADES[key].max;
         if (k === 'treeRefund') {
             let back = 0;
             for (const key in s.persist.upgrades) { const u = D.COLLAPSE_UPGRADES[key]; if (u) for (let l = 0; l < s.persist.upgrades[key]; l++) back += u.cost(l); }
-            s.persist.upgrades = {}; s.persist.keystone = null; s.keystoneSwapped = false; s.persist.riftShards += back;
+            s.persist.upgrades = {}; s.persist.keystone = null; s.persist.keystone2 = null; s.keystoneSwapped = false; s.keystoneSwaps = 0; s.persist.riftShards += back;
         }
-        if (k === 'keySwap') s.keystoneSwapped = false;
+        if (k === 'keySwap') { s.keystoneSwapped = false; s.keystoneSwaps = 0; }
+        if (k === 'deep10') for (const key in D.COLLAPSE_UPGRADES) if (D.COLLAPSE_UPGRADES[key].kind === 'deep') s.persist.upgrades[key] = (s.persist.upgrades[key] || 0) + 10;
+        if (k === 'collapses5') s.persist.collapses += 5;
+        if (k === 'challengeDone' && s.challenge) M.completeChallenge(s);
+        if (k === 'severUnlock') { devAction('bosses'); s.persist.anchorShards = Math.max(s.persist.anchorShards || 0, D.SEVER_MIN_SHARDS); }
+        if (k === 'echoes5') { s.persist.echoes += 5; s.persist.lifetimeEchoes += 5; }
     }
 
     function start() {

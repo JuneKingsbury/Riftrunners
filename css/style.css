@@ -292,12 +292,12 @@ svg.chart .bin:hover .xh, svg.chart .bin:hover .pt { opacity: 1; }
 .scar-edge.hot { stroke-width: 3.5; opacity: 1; stroke-dasharray: 6 4; }
 .scar-label { font-size: 18px; font-family: 'Pixelify Sans', monospace; cursor: help; }
 .scar-node { cursor: pointer; }
-.scar-node circle, .scar-node rect { stroke-width: 2.5; transition: stroke-width 0.15s; }
-.scar-node:hover circle, .scar-node:hover rect { stroke-width: 4; }
+.scar-node circle, .scar-node rect, .scar-node polygon { stroke-width: 2.5; transition: stroke-width 0.15s; }
+.scar-node:hover circle, .scar-node:hover rect, .scar-node:hover polygon { stroke-width: 4; }
 .scar-node.locked { opacity: 0.55; }
-.scar-node.maxed circle, .scar-node.maxed rect { stroke: #fff4d6; }
-.scar-node.afford circle, .scar-node.afford rect { animation: scarPulse 1.4s ease-in-out infinite; }
-.scar-node.sel circle, .scar-node.sel rect { stroke: var(--gold); stroke-width: 4.5; }
+.scar-node.maxed circle, .scar-node.maxed rect, .scar-node.maxed polygon { stroke: #fff4d6; }
+.scar-node.afford circle, .scar-node.afford rect, .scar-node.afford polygon { animation: scarPulse 1.4s ease-in-out infinite; }
+.scar-node.sel circle, .scar-node.sel rect, .scar-node.sel polygon { stroke: var(--gold); stroke-width: 4.5; }
 .scar-node.attuned rect { filter: drop-shadow(0 0 6px #ffd479); stroke: #ffd479; }
 .scar-node.center circle { filter: drop-shadow(0 0 10px #b48cff); }
 .scar-lv { font-size: 12px; text-anchor: middle; fill: var(--text); pointer-events: none; font-family: 'Pixelify Sans', monospace; }

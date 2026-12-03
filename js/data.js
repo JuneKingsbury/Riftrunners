@@ -452,6 +452,10 @@ RR.data = (function () {
         pressure_3:  { name: 'Under Pressure', desc: 'Unlock Rift Pressure III.', test: s => s.pressureUnlocked >= 3 },
         beast:       { name: 'Beast Friend', desc: 'Tame a beast.', test: s => Object.keys(s.persist.beasts || {}).length >= 1 },
         tactician:   { name: 'Battle Planner', desc: 'Give an adventurer a tactic.', test: s => s.roster.some(c => c.tactics?.length) },
+        challenge_1: { name: 'Self-Imposed', desc: 'Complete a Rift Challenge.', test: s => Object.keys(s.persist.challenges || {}).length >= 1 },
+        challenge_all: { name: 'No Excuses', desc: 'Complete every Rift Challenge.', test: s => Object.keys(CHALLENGES).every(k => s.persist.challenges?.[k]) },
+        sever_1:     { name: 'Cut Loose', desc: 'Sever the Anchor.', test: s => (s.persist.severs || 0) >= 1 },
+        sever_3:     { name: 'Driftwalker', desc: 'Drop the anchor in 3 different sites.', test: s => Object.keys(s.persist.sites || {}).length + (s.persist.site ? 1 : 0) >= 3 },
         opps_50:     { name: 'Decisive', desc: 'Answer 50 Opportunities yourself (lifetime).', test: (s, L) => L.opps >= 50 },
     };
 
@@ -527,12 +531,83 @@ RR.data = (function () {
         b_mad_court:  { kind: 'bridge', between: ['kingdom', 'chaos'], requires: ['c_barracks', 'c_entropy'], name: "Mad King's Court", max: 1, cost: () => 15, desc: () => '+15% expedition gold & +15% sell price' },
         b_wild_paths: { kind: 'bridge', between: ['chaos', 'scouting'], requires: ['c_entropy', 'c_stamina'], name: 'Wild Paths', max: 1, cost: () => 15, desc: () => '−10% walking time & +10% loot' },
     };
+    // Deep nodes (ring 4): uncapped shard sinks past each keystone, so shards keep mattering once the
+    // tree is maxed. They need the branch's keystone owned (not attuned). Resonance ignores them.
+    const deepCost = l => Math.ceil(30 * Math.pow(1.25, l));
+    const DEEP = {
+        d_scouting:  { branch: 'scouting',  requires: ['k_forced_march'],    name: 'Endless Road',     desc: l => `Walking time ×0.98 per level (×${Math.pow(0.98, l).toFixed(2)})` },
+        d_verdant:   { branch: 'verdant',   requires: ['k_overgrowth'],      name: 'Deep Roots',       desc: l => `+4% camp job speed per level (${l * 4}%)` },
+        d_crystal:   { branch: 'crystal',   requires: ['k_prism_hoard'],     name: 'Facet Within',     desc: l => `+4% loot per level (${l * 4}%)` },
+        d_arcane:    { branch: 'arcane',    requires: ['k_scholars_oath'],   name: 'Unwritten Page',   desc: l => `+4% combat XP per level (${l * 4}%)` },
+        d_shadow:    { branch: 'shadow',    requires: ['k_glass_company'],   name: 'Bottomless Edge',  desc: l => `+4% damage per level (${l * 4}%)` },
+        d_void_pact: { branch: 'void_pact', requires: ['k_borrowed_time'],   name: 'Hollow Hours',     desc: l => `+3% Time Shard cap per level (${l * 3}%)` },
+        d_kingdom:   { branch: 'kingdom',   requires: ['k_mercenary_crown'], name: 'Tithe of Crowns',  desc: l => `+3% expedition gold per level (${l * 3}%)` },
+        d_chaos:     { branch: 'chaos',     requires: ['k_rift_gambit'],     name: 'Widening Scar',    desc: l => `+2% collapse value per level (${l * 2}%)` },
+    };
+    for (const k in DEEP) COLLAPSE_UPGRADES[k] = Object.assign({ ring: 4, kind: 'deep', max: Infinity, cost: deepCost }, DEEP[k]);
     // Resonance: each branch with every regular node maxed gives this to everything.
     const RESONANCE = { loot: 0.03, dmg: 0.03 };
+
+    // ── Collapse milestones: free perks for collapsing often (read from persist.collapses) ──
+    const COLLAPSE_MILESTONES = [
+        { at: 2,  key: 'm_tavern',  name: 'Familiar Faces',  desc: 'Start each run with the Tavern Sign hung.' },
+        { at: 3,  key: 'm_relic',   name: 'Pocketed Relic',  desc: 'Keep one relic through a collapse (picked when you collapse).' },
+        { at: 5,  key: 'm_gravel',  name: 'Worn Paths',      desc: 'Camp works keep their first step (gravel paths) through a collapse.' },
+        { at: 8,  key: 'm_ledger',  name: "Quartermaster's Ledger", desc: 'A Ledger toggle in the Projects tab buys affordable projects for you.' },
+        { at: 12, key: 'm_workshop', name: 'Standing Workshop', desc: 'Start each run with a Forge and an Alchemy Lab (level 1).' },
+        { at: 20, key: 'm_swap',    name: 'Fickle Attunement', desc: 'Switch keystones twice per run instead of once.' },
+    ];
+    function milestone(s, key) { const m = COLLAPSE_MILESTONES.find(x => x.key === key); return !!m && (s.persist || s).collapses >= m.at; }
+
+    // ── Rift Challenges: optional restricted runs, entered by collapsing. Slaying the goal chain's
+    // boss completes the challenge, lifts the restriction and grants a permanent reward.
+    // malus/reward are multipliers folded into mods() (carry and parties are flat).
+    const CHALLENGES = {
+        ch_lone_banner:   { name: 'Lone Banner',    unlock: { collapses: 1 },        goal: 'shadow',    desc: 'Only one company may march.',             malus: { parties: 1 },               reward: { dmg: 1.15 },  rewardDesc: '+15% damage' },
+        ch_iron_rift:     { name: 'Iron Rift',      unlock: { collapses: 1 },        goal: 'crystal',   desc: 'Enemies have +60% HP and ATK.',           malus: { enemyHp: 1.6, enemyAtk: 1.6 }, reward: { loot: 1.2 }, rewardDesc: '+20% loot' },
+        ch_amnesia:       { name: 'Amnesia',        unlock: { collapses: 2 },        goal: 'verdant',   desc: 'Combat XP is halved.',                    malus: { xp: 0.5 },                  reward: { xp: 1.2 },    rewardDesc: '+20% combat XP' },
+        ch_still_camp:    { name: 'Still Camp',     unlock: { collapses: 2 },        goal: 'crystal',   desc: 'Camp jobs work at a quarter speed.',      malus: { jobs: 0.25 },               reward: { jobs: 1.25 }, rewardDesc: '+25% camp job speed' },
+        ch_famine:        { name: 'Famine',         unlock: { collapses: 3 },        goal: 'shadow',    desc: 'Companies carry no potions.',             malus: { noCarry: true },            reward: { carry: 1 },   rewardDesc: '+1 potion carry' },
+        ch_closed_market: { name: 'Closed Market',  unlock: { boss: 'arcane' },      goal: 'arcane',    desc: 'The Market will not trade with you.',     malus: { noMarket: true },           reward: { sell: 1.2 },  rewardDesc: '+20% sell price' },
+        ch_long_road:     { name: 'The Long Road',  unlock: { boss: 'void_pact' },   goal: 'void_pact', desc: 'Walking takes twice as long.',            malus: { walk: 2 },                  reward: { walk: 0.9 },  rewardDesc: '−10% walking time' },
+        ch_rift_tithe:    { name: 'Rift Tithe',     unlock: { boss: 'kingdom' },     goal: 'kingdom',   desc: 'Expeditions pay only 40% gold.',          malus: { gold: 0.4 },                reward: { gold: 1.2 },  rewardDesc: '+20% expedition gold' },
+    };
+
+    // ── Sever the Anchor: the second reset layer. Echo upgrades survive every sever. ──
+    // band groups the cards in the UI (1 cheap, 2 mid, 3 rule-breakers).
+    const ANCHOR_UPGRADES = {
+        a_shard_echo:      { band: 1, name: 'Shard Echo',      max: 4, cost: l => 1 + l * 2,  desc: l => `+25% Rift Shards from every collapse (${l * 25}%)` },
+        a_innate_tactics:  { band: 1, name: 'Innate Tactics',  max: 1, cost: () => 2,         desc: () => 'Start every run with Battle Plans done' },
+        a_scar_memory:     { band: 1, name: 'Scar Memory',     max: 3, cost: l => 2 + l * 2,  desc: l => `Get back ${l * 15}% of the shards you spent on the Scar when you sever` },
+        a_rift_depths:     { band: 2, name: 'Rift Depths',     max: 3, cost: l => 4 + l * 4,  desc: l => `Realms go ${l * 5} tiers deeper (max Tier ${15 + l * 5})` },
+        a_echo_veterans:   { band: 2, name: 'Echo Veterans',   max: 1, cost: () => 5,         desc: () => 'Keep one more adventurer through a collapse, and kept adventurers keep their Tier 2 class' },
+        a_anchor_resonance:{ band: 2, name: 'Anchor Resonance', max: 5, cost: l => 3 + l * 3, desc: l => `+10% loot and damage per sever you have ever made, per level (${l * 10}% each)` },
+        a_twin_keystone:   { band: 3, name: 'Twin Keystone',   max: 1, cost: () => 8,         desc: () => 'Attune two keystones at once' },
+        a_fourth_company:  { band: 3, name: 'Fourth Company',  max: 1, cost: () => 8,         desc: () => 'A fourth company can march (after the Third Company project)' },
+        a_auto_collapse:   { band: 3, name: 'Self-Collapsing Rift', max: 1, cost: () => 6,    desc: () => 'Auto-collapse when the shard gain reaches a chosen share of your best value' },
+    };
+    // Anchor Sites: each sever drops the new anchor in a conquered chain. While anchored there you get the
+    // boon everywhere, and that chain's realms give +50% loot and mastery XP. Leaving a site turns it into
+    // an Old Anchorage: each one you have left behind adds its `level` bonus for good, so rotating pays.
+    // Multipliers: boon values multiply; level values are added per level (1 + v × levels).
+    const ANCHOR_SITES = {
+        scouting:  { name: 'Frontier Anchorage',   boon: { walk: 0.8, stamina: 1.25 }, boonDesc: '−20% walking time, +25% stamina recovery', level: { walk: -0.02 }, levelDesc: '−2% walking time' },
+        verdant:   { name: 'Verdant Anchorage',    boon: { jobs: 1.4 },  boonDesc: '+40% camp job speed',     level: { jobs: 0.04 },     levelDesc: '+4% camp job speed' },
+        crystal:   { name: 'Crystal Anchorage',    boon: { loot: 1.3 },  boonDesc: '+30% loot',               level: { loot: 0.04 },     levelDesc: '+4% loot' },
+        arcane:    { name: 'Arcane Anchorage',     boon: { xp: 1.4, mat: 1.1 }, boonDesc: '+40% combat XP, +10% magic power', level: { xp: 0.04 }, levelDesc: '+4% combat XP' },
+        shadow:    { name: 'Abyssal Anchorage',    boon: { dmg: 1.3 },   boonDesc: '+30% damage',             level: { dmg: 0.04 },      levelDesc: '+4% damage' },
+        void_pact: { name: 'Void Anchorage',       boon: { shardCap: 1.5, glint: 1.3 }, boonDesc: '+50% Time Shard cap, glints +30% more often', level: { shardCap: 0.05 }, levelDesc: '+5% Time Shard cap' },
+        kingdom:   { name: 'Royal Anchorage',      boon: { gold: 1.35, sell: 1.2 }, boonDesc: '+35% expedition gold, +20% sell price', level: { gold: 0.04 }, levelDesc: '+4% expedition gold' },
+        chaos:     { name: 'Unraveled Anchorage',  boon: { collapse: 1.15 }, boonDesc: '+15% collapse value', level: { collapse: 0.02 }, levelDesc: '+2% collapse value' },
+    };
+    const ANCHORED_REALM_BONUS = 0.5;   // loot & mastery XP in the anchored chain's realms
+    const FREEFALL_COLLAPSES = 3;       // collapses after a sever that pay double shards
+    const SEVER_MIN_SHARDS = 600;
+    const severGainFor = shards => Math.floor(3 * Math.sqrt(Math.max(0, shards) / 100));
 
     return {
         RESOURCES, RESOURCE_ORDER, CHAINS, CHAIN_ORDER, ACT_MODS, REALMS, REALM_ORDER, MAX_TIER, tierMods, PRESSURE, DROPS, RARITY_BY_ACT, RELIC_BY_SOURCE,
         RECIPES, TIER_REQ, itemPower, itemTier, enchantCost, MAX_ENCHANT, GEAR_AFFIXES, AFFIX_COUNT, rerollCost, INSCRIBE_COST, BUY_MULT, CONTRACTS, TOME_INSIGHT_COST, TOME_LORE_COST, TRAITS, APPLICANT_REROLL, JOBS, POTIONS, BUILDINGS, PROJECTS, OPPORTUNITIES, REALM_EVENTS,
-        CAMP_SECTIONS, CAMP_TIERS, campTierCost, ACHIEVEMENTS, BEASTS, BEAST_MAX_LEVEL, beastTrainCost, WEATHER, DAY_LENGTH, GLINTS, COLLAPSE_UPGRADES, RESONANCE, maxTierCleared, maxMastery, avgLevel,
+        CAMP_SECTIONS, CAMP_TIERS, campTierCost, ACHIEVEMENTS, BEASTS, BEAST_MAX_LEVEL, beastTrainCost, WEATHER, DAY_LENGTH, GLINTS, COLLAPSE_UPGRADES, RESONANCE, COLLAPSE_MILESTONES, milestone, CHALLENGES, ANCHOR_UPGRADES, ANCHOR_SITES, ANCHORED_REALM_BONUS, FREEFALL_COLLAPSES, SEVER_MIN_SHARDS, severGainFor, maxTierCleared, maxMastery, avgLevel,
     };
 })();
