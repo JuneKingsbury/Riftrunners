@@ -37,6 +37,11 @@ http://localhost:8000.
 - Expedition animation composer (`ui-arcane._composeEntityAnim`): priority one-shots (death 100 > enrage 60 > crit 50 > attack/cast 40 > dodge 30 > block 25 > recoil 20), Swing/Stab/DrawAndShoot attack motions (from each enemy's `attackAnim`), projectiles and melee slashes released 45% into the motion, hits landing on impact.
 - Locomotion: eased party glide, walk sway driven by distance travelled, footstep bob, travel lean, idle weight-shift, breathing (deeper below 30% HP).
 - Particles: campfire embers + smoke + flame sway (renderer.js), candle wisps, gain motes (+ / • / ○), block sparks, death puffs, forge sparks / cauldron bubbles in the camp scene.
+- Terrain edge dithering (renderer.js `_generateDitherMasks` / `_getDitherTile` / `_drawTerrainDither`), in `render.js` `terrainLayer`:
+  - Where a camp tile borders a different terrain (grass/dirt), the neighbour's sprite bleeds over the seam through a 4×4 Bayer mask, about half the pixels at the edge, fading out 30% of a tile in (Rifthold's 'normal' depth).
+  - Masks are 16×16, so the dots sit on the art's own pixel grid.
+  - The grid is baked once per size into an offscreen canvas and blitted at scale. Plain tiles show until the sprites load.
+  - Used by the Camp tab scene and the lane's at-camp scene.
 
 ## Riftbreakers port (Dec 2026)
 `scripts/import-content.mjs` generates `js/content.js` from Riftbreakers (classes, 249 abilities, enemy jobs, realm encounters/looks/events, 34 relics, 10 elite affixes, 241 items, tile materials) and Rifthold (realm chains, loot, multi-phase bosses). Re-run it after changing either game.

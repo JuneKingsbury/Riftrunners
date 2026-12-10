@@ -110,6 +110,75 @@ RR.gfx = (function () {
 
     function hash(n) { n = (n ^ 61) ^ (n >>> 16); n = n + (n << 3); n = n ^ (n >>> 4); n = Math.imul(n, 0x27d4eb2d); return ((n ^ (n >>> 15)) >>> 0) / 4294967295; }
 
+    // ── Terrain edge dithering (ported from Rifthold's renderer: _generateDitherMasks / _getDitherTile /
+    // _drawTerrainDither) ──
+    // Where a tile borders a different terrain, the neighbour's sprite bleeds over that edge through an
+    // ordered-dither (4×4 Bayer) mask: about half the pixels at the seam, thinning to none DITHER_DEPTH of
+    // a tile in. Masks are built at sprite resolution (16×16), so the dots land on the art's own pixel grid.
+    const DITHER_DEPTH = 0.3;   // Rifthold's 'normal' dither distance
+    const BAYER4 = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
+    const DITHER_DIRS = [['north', 0, -1], ['south', 0, 1], ['west', -1, 0], ['east', 1, 0]];
+    let ditherMasks = null;
+    function getDitherMasks() {
+        if (ditherMasks) return ditherMasks;
+        const depth = Math.max(1, Math.round(TILE * DITHER_DEPTH));
+        ditherMasks = {};
+        for (const [dir] of DITHER_DIRS) {
+            const c = document.createElement('canvas'); c.width = TILE; c.height = TILE;
+            const mx = c.getContext('2d'), im = mx.createImageData(TILE, TILE), d = im.data;
+            for (let y = 0; y < TILE; y++) for (let x = 0; x < TILE; x++) {
+                const edge = dir === 'north' ? y : dir === 'south' ? TILE - 1 - y : dir === 'west' ? x : TILE - 1 - x;
+                if (edge >= depth) continue;
+                // 0.5 at the seam fading to 0 at full depth; a pixel lights where that beats its Bayer threshold.
+                if (0.5 * (1 - edge / depth) > (BAYER4[y % 4][x % 4] + 0.5) / 16) { const i = (y * TILE + x) * 4; d[i] = d[i + 1] = d[i + 2] = d[i + 3] = 255; }
+            }
+            mx.putImageData(im, 0, 0);
+            ditherMasks[dir] = c;
+        }
+        return ditherMasks;
+    }
+    // A terrain sprite cut through one direction's mask, cached per sprite and direction.
+    const ditherTiles = new Map();
+    function ditherTile(path, dir) {
+        const key = path + ':' + dir;
+        if (ditherTiles.has(key)) return ditherTiles.get(key);
+        const c = document.createElement('canvas'); c.width = TILE; c.height = TILE;
+        const tx = c.getContext('2d');
+        tx.drawImage(img(path), 0, 0);
+        tx.globalCompositeOperation = 'destination-in';
+        tx.drawImage(getDitherMasks()[dir], 0, 0);
+        ditherTiles.set(key, c);
+        return c;
+    }
+    // A cols×rows terrain grid baked once at sprite resolution, with dithered seams. terrainAt(tx, ty)
+    // gives each tile's sprite path. Returns null until every sprite has loaded, so the caller can fall
+    // back for a frame without caching a half-drawn bake.
+    const terrainBakes = new Map();
+    function terrainLayer(key, cols, rows, terrainAt) {
+        if (terrainBakes.has(key)) return terrainBakes.get(key);
+        const grid = [];
+        for (let ty = 0; ty < rows; ty++) { grid.push([]); for (let tx = 0; tx < cols; tx++) grid[ty].push(terrainAt(tx, ty)); }
+        if (![...new Set(grid.flat())].every(p => ready(img(p)))) return null;
+        const c = document.createElement('canvas'); c.width = cols * TILE; c.height = rows * TILE;
+        const bx = c.getContext('2d'); bx.imageSmoothingEnabled = false;
+        for (let ty = 0; ty < rows; ty++) for (let tx = 0; tx < cols; tx++) {
+            const base = grid[ty][tx];
+            bx.drawImage(img(base), tx * TILE, ty * TILE);
+            for (const [dir, dx, dy] of DITHER_DIRS) {
+                const n = grid[ty + dy]?.[tx + dx];
+                if (n && n !== base) bx.drawImage(ditherTile(n, dir), tx * TILE, ty * TILE);
+            }
+        }
+        terrainBakes.set(key, c);
+        return c;
+    }
+    // Draws a baked terrain layer at the current scale, or plain tiles while sprites are still loading.
+    function drawTerrain(x, key, cols, rows, terrainAt) {
+        const layer = terrainLayer(key, cols, rows, terrainAt);
+        if (layer) { x.imageSmoothingEnabled = false; x.drawImage(layer, 0, 0, layer.width * SC, layer.height * SC); return; }
+        for (let tx = 0; tx < cols; tx++) for (let ty = 0; ty < rows; ty++) draw(x, img(terrainAt(tx, ty)), tx * TILE, ty * TILE);
+    }
+
     // Battle event → sound (after Riftbreakers' js/audio/game-sounds.js battleEventSound).
     const WARDS = new Set(['protect', 'shell', 'reflect', 'slipped']);
     const CONTROL = new Set(['stun', 'sleep', 'charm', 'berserk', 'frog', 'doom']);
@@ -739,7 +808,8 @@ RR.gfx = (function () {
             const x = this.x;
             this.glintHit = null;
             x.fillStyle = '#1d2a18'; x.fillRect(0, 0, this.cv.width, this.cv.height);
-            for (let tx = 0; tx < this.W / TILE + 1; tx++) for (let ty = 0; ty < ROWS; ty++) draw(x, img(hash(tx * 17 + ty) > 0.8 ? 'terrain/dirt.png' : 'terrain/grass.png'), tx * TILE, ty * TILE);
+            const cols = Math.ceil(this.W / TILE) + 1;
+            drawTerrain(x, 'lane:' + cols, cols, ROWS, (tx, ty) => hash(tx * 17 + ty) > 0.8 ? 'terrain/dirt.png' : 'terrain/grass.png');
             for (let tx = 0; tx < this.W / TILE + 1; tx++) { const h = hash(tx * 5 + 3); if (h < 0.3) draw(x, img(h < 0.12 ? 'resources/tree.png' : 'buildings/tall_grass.png'), tx * TILE, 0); }
             const cx = Math.floor(this.W / 2) - 8;
             // camp sits under the same sky as the rift (camp chain = Frontier)
@@ -824,7 +894,8 @@ RR.gfx = (function () {
         const now = performance.now();
         const dt = Math.min(0.1, (now - (camp.last || now)) / 1000); camp.last = now;
         if (!camp.parts) camp.parts = new A.Particles();
-        for (let tx = 0; tx < W / 16 + 1; tx++) for (let ty = 0; ty < 4 * SEC.rows; ty++) draw(x, img(hash(tx * 11 + ty * 3) > 0.85 ? 'terrain/dirt.png' : 'terrain/grass.png'), tx * 16, ty * 16);
+        const cols = Math.ceil(W / TILE) + 1, rows = 4 * SEC.rows;
+        drawTerrain(x, `camp:${cols}x${rows}`, cols, rows, (tx, ty) => hash(tx * 11 + ty * 3) > 0.85 ? 'terrain/dirt.png' : 'terrain/grass.png');
         // camp sections: paths → floors → walls, each spanning its station's share of the camp
         const fl = s.campFloors || {};
         Object.keys(STATIONS).forEach(j => {
