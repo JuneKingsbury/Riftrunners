@@ -26,6 +26,9 @@ RR.sim = (function () {
     function realmStats(s, key) { return s.realmStats[key] || (s.realmStats[key] = { clears: 0, attempts: 0, wipes: 0, maxTier: 0, unlockedTier: 1 }); }
     function mastery(s, key) { return s.persist.mastery[key] || (s.persist.mastery[key] = { xp: 0, level: 1 }); }
     function masteryNeed(level) { return Math.floor(4 * Math.pow(level, 1.55)); }
+    // A realm mastery milestone perk (D.MASTERY_PERKS) is active once that realm's mastery reaches it.
+    function masteryPerk(s, realmKey, key) { const m = D.MASTERY_PERKS.find(x => x.key === key); return !!m && (s.persist.mastery[realmKey]?.level || 1) >= m.at; }
+    function nextMasteryPerk(s, realmKey) { const lv = s.persist.mastery[realmKey]?.level || 1; return D.MASTERY_PERKS.find(x => x.at > lv) || null; }
     function charById(s, id) { return s.roster.find(c => c.id === id); }
     function partyOf(s, charId) { return s.parties.find(p => p.members.includes(charId)); }
     function runOf(s, c) { return s.parties.find(p => p.status === 'run' && p.run && p.run.party.some(u => u.cid === c.id)) || null; }
@@ -40,24 +43,44 @@ RR.sim = (function () {
     function trait(c) { return (c && c.trait && D.TRAITS[c.trait]) || {}; }
 
     // ── Relics (per company) ─────────────────────────────────────────────────
+    // Empowered relics (Delve Marks): bonuses grow by RELIC_EMPOWER.step per level; downsides don't.
+    function relicLv(s, k) { return (s.persist.relicLv || {})[k] || 0; }
+    function relicScale(s, k) { return 1 + D.RELIC_EMPOWER.step * relicLv(s, k); }
+    function growBonus(v, m) { return v > 0 ? Math.round(v * m * 10) / 10 : v; }
+    function growMult(x, m) { return x > 1 ? 1 + (x - 1) * m : x; }
+    // Relic sets on a company: [{ key, n }] for every set with 2+ relics carried.
+    function relicSets(p) {
+        const n = {};
+        for (const k of p.relics || []) { const set = D.RELIC_SET_OF[k]; if (set) n[set] = (n[set] || 0) + 1; }
+        return Object.entries(n).filter(([, c]) => c >= 2).map(([key, c]) => ({ key, n: c }));
+    }
     function relicInfo(s, p) {
-        const out = { statMods: {}, battleStart: [], xpMult: 1, goldMult: 1, passives: [], triggers: [], extraItem: false };
+        const out = { statMods: {}, battleStart: [], xpMult: 1, goldMult: 1, passives: [], triggers: [], extraItem: false, sets: relicSets(p) };
+        const addStats = (mods, m = 1) => { for (const st in mods || {}) out.statMods[st] = (out.statMods[st] || 0) + growBonus(mods[st], m); };
         for (const k of p.relics || []) {
             const r = C.relics[k]; if (!r) continue;
-            for (const st in r.statMods || {}) out.statMods[st] = (out.statMods[st] || 0) + r.statMods[st];
-            if (r.battleStart) out.battleStart.push(r.battleStart);
-            if (r.xpMult) out.xpMult *= r.xpMult;
-            if (r.goldMult) out.goldMult *= r.goldMult;
+            const m = relicScale(s, k), lv = relicLv(s, k);
+            addStats(r.statMods, m);
+            if (r.battleStart) out.battleStart.push(lv && !['slow'].includes(r.battleStart.status) ? Object.assign({}, r.battleStart, { duration: r.battleStart.duration + lv }) : r.battleStart);
+            if (r.xpMult) out.xpMult *= growMult(r.xpMult, m);
+            if (r.goldMult) out.goldMult *= growMult(r.goldMult, m);
             if (r.passives) out.passives.push(...r.passives.filter(x => C.abilities[x]));
             if (r.triggers) out.triggers.push(...r.triggers);
             if (r.extraItemChoice) out.extraItem = true;
+        }
+        for (const { key, n } of out.sets) for (const tier of [2, 3]) {
+            if (n < tier) continue;
+            const b = D.RELIC_SETS[key].bonus[tier];
+            addStats(b.statMods);
+            if (b.xpMult) out.xpMult *= b.xpMult;
+            if (b.goldMult) out.goldMult *= b.goldMult;
         }
         return out;
     }
     // Shop discount (Lucky Coin, Gambler's Crown…) applies to Forge & Tavern gold costs.
     function discount(s) {
         let d = 0;
-        for (const p of s.parties) for (const k of p.relics || []) d += C.relics[k]?.shopDiscount || 0;
+        for (const p of s.parties) for (const k of p.relics || []) d += (C.relics[k]?.shopDiscount || 0) * (C.relics[k]?.shopDiscount > 0 ? relicScale(s, k) : 1);
         return U.clamp(d, -0.5, 0.5);
     }
     function discounted(s, cost) { const d = discount(s); if (!d || !cost.gold) return cost; return Object.assign({}, cost, { gold: Math.round(cost.gold * (1 - d)) }); }
@@ -75,7 +98,8 @@ RR.sim = (function () {
             resonance = 1 + 0.15 * chains.size;
         }
         const wl = S.weather(s, D.REALMS[run.realm].chain).loot || 1;
-        return wl * tm.lootMult * m.loot * (1 + 0.01 * (ms - 1)) * (1 + find) * (run.elixir ? 1.5 : 1) * resonance * (1 + run.pressure.bonus) * anchoredBonus(s, run.realm);
+        const lantern = run.delve ? 1 + 0.15 * dvUp(s, 'dv_lantern') : 1;
+        return lantern * wl * tm.lootMult * m.loot * (1 + 0.01 * (ms - 1)) * (masteryPerk(s, run.realm, 'master') ? 1.25 : 1) * (1 + find) * (run.elixir ? 1.5 : 1) * resonance * (1 + run.pressure.bonus) * anchoredBonus(s, run.realm);
     }
     // The chain the anchor sits in (Sever the Anchor) gives its realms extra loot and mastery XP.
     function anchoredBonus(s, realm) { return s.persist.site && D.REALMS[realm]?.chain === s.persist.site ? 1 + D.ANCHORED_REALM_BONUS : 1; }
@@ -140,19 +164,23 @@ RR.sim = (function () {
     }
 
     // ── Run setup ────────────────────────────────────────────────────────────
-    function buildNodes(realm, tier) {
+    // perks: realm mastery perks for this run, { chest, elite, opp } (see D.MASTERY_PERKS).
+    function buildNodes(realm, tier, perks = {}) {
         const tm = D.tierMods(tier);
         const total = realm.nodes + tm.extraNodes;
         const combats = Math.min(total, U.roll(realm.combat) + Math.floor(tm.extraNodes * 0.6));
         const nodes = [];
-        let opp = false;
+        const maxOpp = perks.opp ? 2 : 1;
+        let opps = 0;
         for (let i = 0; i < total - combats; i++) {
             const r = Math.random();
-            if (!opp && r < 0.35) { nodes.push({ type: 'opportunity' }); opp = true; }
+            if (opps < maxOpp && r < 0.35) { nodes.push({ type: 'opportunity' }); opps++; }
             else if (r < 0.78) nodes.push({ type: 'chest' });
             else nodes.push({ type: 'trap' });
         }
+        if (perks.chest) nodes.push({ type: 'chest' });
         for (let i = 0; i < combats; i++) nodes.push({ type: Math.random() < tm.eliteChance ? 'elite' : 'combat' });
+        if (perks.elite && combats && !nodes.some(n => n.type === 'elite')) nodes[nodes.findIndex(n => n.type === 'combat')].type = 'elite';
         for (let i = nodes.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [nodes[i], nodes[j]] = [nodes[j], nodes[i]]; }
         const lastCombat = nodes.map(n => n.type === 'combat' || n.type === 'elite').lastIndexOf(true);
         if (lastCombat >= 0 && lastCombat !== nodes.length - 1) { const [c] = nodes.splice(lastCombat, 1); nodes.push(c); }
@@ -162,6 +190,26 @@ RR.sim = (function () {
     }
     function layoutNodes(nodes) { nodes.forEach((n, i) => { n.x = (i + 1) * NODE_GAP; }); }
 
+    // ── Bonds ────────────────────────────────────────────────────────────────
+    function bondKey(a, b) { return a < b ? `${a}-${b}` : `${b}-${a}`; }
+    function bondTier(s, a, b) { const n = (s.bonds || {})[bondKey(a, b)] || 0; let t = null; for (const x of D.BONDS) if (n >= x.at) t = x; return t; }
+    // Bonded partners of one adventurer among the given ids: [{ id, tier, runs }].
+    function bondsOf(s, cid, ids) {
+        return ids.filter(id => id !== cid).map(id => ({ id, runs: (s.bonds || {})[bondKey(cid, id)] || 0, tier: bondTier(s, cid, id) })).filter(b => b.runs > 0);
+    }
+    function bondBonus(s, cid, ids) { return Math.min(D.BOND_CAP, bondsOf(s, cid, ids).reduce((a, b) => a + (b.tier?.bonus || 0), 0)); }
+    function growBonds(s, ids) {
+        s.bonds = s.bonds || {};
+        for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) {
+            const k = bondKey(ids[i], ids[j]), before = bondTier(s, ids[i], ids[j]);
+            s.bonds[k] = (s.bonds[k] || 0) + 1;
+            const after = bondTier(s, ids[i], ids[j]);
+            if (after && after !== before) {
+                const a = charById(s, ids[i]), b = charById(s, ids[j]);
+                if (a && b) S.addLog(s, `♥ ${a.name} and ${b.name} are now ${after.name}: +${Math.round(after.bonus * 100)}% damage and max HP when they march together.`, 'story');
+            }
+        }
+    }
     function makeParty(s, p) {
         const rel = relicInfo(s, p);
         const m = S.mods(s);
@@ -169,7 +217,9 @@ RR.sim = (function () {
             const extra = Object.assign({}, c.bonus || {}); for (const k in rel.statMods) extra[k] = (extra[k] || 0) + rel.statMods[k];
             const u = CB.partyUnit(s, c, extra, rel.passives);
             u.base.mat *= m.mat;
-            u.dmgMult = m.dmg * (1 + (trait(c).dmg || 0));
+            const bond = bondBonus(s, c.id, p.members);
+            u.dmgMult = m.dmg * (1 + (trait(c).dmg || 0)) * (1 + bond);
+            if (bond) { u.base.maxHp = Math.round(u.base.maxHp * (1 + bond)); u.hp = u.base.maxHp; }
             if (S.buffActive(s, 'medics')) { u.base.maxHp = Math.round(u.base.maxHp * 1.15); u.hp = u.base.maxHp; }
             return u;
         });
@@ -188,10 +238,10 @@ RR.sim = (function () {
     }
 
     function canStart(s, p) {
-        if (!p.running || !p.realm || !p.members.length) return { ok: false, reason: 'idle' };
-        if (!s.unlockedRealms[p.realm]) return { ok: false, reason: 'locked' };
-        const realm = D.REALMS[p.realm];
-        const cost = runCost(realm, p.tier);
+        const delving = p.mode === 'delve' && delveUnlocked(s);
+        if (!p.running || (!p.realm && !delving) || !p.members.length) return { ok: false, reason: 'idle' };
+        if (!delving && !s.unlockedRealms[p.realm]) return { ok: false, reason: 'locked' };
+        const cost = delving ? D.DELVE.stamina : Math.round(runCost(D.REALMS[p.realm], p.tier) * (masteryPerk(s, p.realm, 'stamina') ? 0.75 : 1));
         const tired = p.members.map(id => charById(s, id)).filter(c => c && c.stamina < cost * (trait(c).staminaCost || 1));
         if (tired.length) return { ok: false, reason: 'tired', tired, cost };
         // A member who switched companies mid-run is still out with the old one.
@@ -210,34 +260,106 @@ RR.sim = (function () {
         return swapped;
     }
 
-    function startRun(s, p, cost) {
-        const realm = D.REALMS[p.realm];
+    // over: { realm, tier, nodes, delve } replaces the company's own realm loop (used by the Delve).
+    function startRun(s, p, cost, over = null) {
+        const realmKey = over?.realm || p.realm, tier = over?.tier ?? p.tier;
+        const realm = D.REALMS[realmKey];
         const members = p.members.map(id => charById(s, id)).filter(Boolean);
         for (const c of members) c.stamina = Math.max(0, c.stamina - cost * (trait(c).staminaCost || 1));
         const party = makeParty(s, p);
         const run = {
-            realm: p.realm, tier: p.tier, pressure: pressureOf(p), pressureLevel: p.pressure || 0,
-            nodes: buildNodes(realm, p.tier), nodeIdx: 0, pos: 0, phase: 'walk', phaseT: 0, loot: {}, gold: 0,
+            realm: realmKey, tier, pressure: over ? D.PRESSURE[0] : pressureOf(p), pressureLevel: over ? 0 : p.pressure || 0, delve: over?.delve || null,
+            nodes: over?.nodes || buildNodes(realm, tier, { chest: masteryPerk(s, realmKey, 'chest'), elite: masteryPerk(s, realmKey, 'elite'), opp: masteryPerk(s, realmKey, 'opp') }), nodeIdx: 0, pos: 0, phase: 'walk', phaseT: 0, loot: {}, gold: 0,
             party, battle: null, lastBattle: null, potions: {}, elixir: false,
             nextChestMult: 1, enemyHp: 1, xpBonus: 0, startTime: s.time, travel: travelBonus(s, p, members),
         };
         // gear affixes: % loot (whole company) and % XP (per adventurer), fixed for the run
         run.gearLoot = 0; run.gearXp = {};
         run.traitGold = 1;
+        // Party mutators (fixed for the run): enemy damage, drop chances, gold, potions.
+        run.enemyAtk = 1; run.dropMult = 1;
+        if (s.pressureUnlocked >= D.MUTATOR_UNLOCK) for (const k in p.mutators || {}) {
+            const m = D.MUTATORS[k]; if (!p.mutators[k] || !m) continue;
+            run.enemyAtk *= m.enemyAtk || 1; run.dropMult *= m.drops || 1; run.traitGold *= m.gold || 1; if (m.noPotions) run.noPotions = true;
+        }
         for (const c of members) {
             const st = K.stats(c, s.items), t = trait(c);
             run.gearLoot += (st.lootPct || 0) / 100 + (t.loot || 0);
             run.gearXp[c.id] = (st.xpPct || 0) / 100 + (t.xp || 0);
             run.traitGold += t.gold || 0;
         }
-        if ((s.resources.loot_elixir || 0) > 0 && S.proj(s, 'p_tonic_recipes')) { s.resources.loot_elixir--; run.elixir = true; run.potions.loot_elixir = 1; }
+        if (!run.noPotions && (s.resources.loot_elixir || 0) > 0 && S.proj(s, 'p_tonic_recipes')) { s.resources.loot_elixir--; run.elixir = true; run.potions.loot_elixir = 1; }
         const pb = packBonus(s, p);
         run.gearLoot += pb.loot; run.travel += pb.walk; run.packCarry = pb.carry;
         const wb = warBeastUnit(s, p, members); if (wb) run.summons = [wb];
         p.run = run; p.status = 'run';
-        realmStats(s, p.realm).attempts++;
         fx(p, { type: 'runStart' });
+        if (run.delve) { plog(p, `Descending into the Deep Delve: floor ${run.delve.floor} (${realm.name}).`); return; }
+        realmStats(s, p.realm).attempts++;
         plog(p, `Entering ${realm.name} (Tier ${p.tier}${run.pressureLevel ? ', Pressure ' + D.PRESSURE[run.pressureLevel].name.split(':')[0] : ''}).`);
+    }
+
+    // ── The Deep Delve ───────────────────────────────────────────────────────
+    function delveUnlocked(s) { return (s.persist.collapses || 0) >= D.DELVE.unlockCollapses; }
+    function dvUp(s, k) { return (s.persist.delve?.upgrades || {})[k] || 0; }
+    // Realms the delve can draw from: those cleared this run (Wild Frontiers until then).
+    function delvePool(s) { const c = D.REALM_ORDER.filter(k => (s.realmStats[k]?.clears || 0) > 0); return c.length ? c : ['wild_frontiers']; }
+    // Every 5 floors the delve moves to the next cleared realm; every 10th floor is a boss realm's lair.
+    function delveFloorRealm(s, f) {
+        const pool = delvePool(s);
+        if (f % D.DELVE.bossEvery === 0) { const b = pool.filter(k => D.REALMS[k].boss); if (b.length) return b[(f / D.DELVE.bossEvery - 1) % b.length]; }
+        return pool[Math.floor((f - 1) / D.DELVE.band) % pool.length];
+    }
+    // The tier (fractional) that gives enemy HP startPower × hpGrowth^(f−1) in this realm, never below 1.
+    function delveTier(realmKey, f) {
+        const want = D.DELVE.startPower * Math.pow(D.DELVE.hpGrowth, f - 1);
+        return Math.max(1, 1 + Math.log(want / D.REALMS[realmKey].power) / Math.log(D.tierMods(2).hpMult));
+    }
+    function delveNodes(f, realmKey) {
+        const nodes = [{ type: 'combat' }, { type: Math.random() < D.DELVE.oppChance ? 'opportunity' : 'chest' }, { type: f % D.DELVE.eliteEvery === 0 ? 'elite' : 'combat' }];
+        if (f % D.DELVE.bossEvery === 0 && D.REALMS[realmKey].boss) nodes.push({ type: 'boss' });
+        layoutNodes(nodes);
+        return nodes;
+    }
+    function delveStartFloor(s) { return Math.max(1, Math.min(1 + 5 * dvUp(s, 'dv_pitons'), (s.persist.delve.best || 0) - 4)); }
+    function delveFloorPlan(s, f) { const realm = delveFloorRealm(s, f); return { realm, tier: delveTier(realm, f), nodes: delveNodes(f, realm) }; }
+    function startDelve(s, p, cost) {
+        const f = delveStartFloor(s);
+        startRun(s, p, cost, Object.assign(delveFloorPlan(s, f), { delve: { floor: f, start: f } }));
+        reachFloor(s, p, f);
+    }
+    // Record a floor: the first time any company reaches it pays Delve Marks.
+    function reachFloor(s, p, f) {
+        const P = s.persist.delve;
+        while (P.best < f) {
+            P.best++;
+            const m = D.DELVE.marks(P.best); P.marks += m; P.lifetimeMarks = (P.lifetimeMarks || 0) + m;
+            if (P.best % 5 === 0 || P.best === 1) S.addLog(s, `Deep Delve: new deepest floor ${P.best}. Delve Marks: ${P.marks}.`, 'rare');
+        }
+    }
+    function nextFloor(s, p) {
+        const run = p.run, f = run.delve.floor + 1;
+        bank(s, p, 1); run.loot = {}; run.gold = 0;   // bank every floor, so a reload never loses a long dive
+        const heal = D.DELVE.floorHeal + 0.1 * dvUp(s, 'dv_bedroll');
+        for (const u of run.party) { u.hp = Math.min(u.base.maxHp, Math.max(0, u.hp) + u.base.maxHp * heal); if (u.base.maxMp) u.mp = Math.min(u.base.maxMp, u.mp + u.base.maxMp * 0.2); }
+        Object.assign(run, delveFloorPlan(s, f), { nodeIdx: 0, pos: 0, startTime: s.time, phase: 'walk' });
+        run.delve.floor = f;
+        reachFloor(s, p, f);
+        if (f % 2 === 0) growBonds(s, run.party.map(u => u.cid));   // two delve floors ≈ one run
+        bountyProgress(s, b => b.kind === 'delve', f, true);
+        plog(p, `Floor ${f}: ${D.REALMS[run.realm].name}${f % D.DELVE.bossEvery === 0 && D.REALMS[run.realm].boss ? ' (a boss lair)' : ''}.`, f % D.DELVE.bossEvery === 0 ? 'warn' : 'info');
+        fx(p, { type: 'runStart' });
+    }
+    // A delve ends when the company falls or retreats. Nothing is lost: the loot is banked in full.
+    function endDelve(s, p, how) {
+        const run = p.run, f = run.delve.floor;
+        const o = s.opportunities.find(x => x.party === p.id); if (o) s.opportunities.splice(s.opportunities.indexOf(o), 1);
+        const res = bank(s, p, 1);
+        s.persist.delve.dives = (s.persist.delve.dives || 0) + 1;
+        plog(p, `${how === 'fell' ? 'The company is driven back' : 'The company climbs out'} from floor ${f} (deepest ever: ${s.persist.delve.best}). +${U.fmt(res.gold)} gold.`, how === 'fell' ? 'warn' : 'success');
+        S.addLog(s, `${p.name} ${how === 'fell' ? 'was driven back' : 'climbed out'} on Delve floor ${f}.`, 'info');
+        fx(p, { type: how === 'fell' ? 'wipe' : 'exit' });
+        p.run = null; p.status = 'resting'; p.streak = 0;
     }
 
     // ── Enemies ──────────────────────────────────────────────────────────────
@@ -259,7 +381,7 @@ RR.sim = (function () {
         actMods.maxHp = (actMods.maxHp || 0) + 6 * ord; actMods.atk = (actMods.atk || 0) + ord; actMods.mat = (actMods.mat || 0) + ord;
         const pHp = (pl >= 4 ? 1.15 : 1) * (pl >= 5 ? 1.15 : 1), pAtk = (pl >= 4 ? 1.08 : 1) * (pl >= 5 ? 1.08 : 1), pDef = pl >= 4 ? 1.08 : 1;
         const hard = extra.leader && pl >= 1 ? { hp: 1.3, atk: 1.15 } : { hp: 1, atk: 1 };
-        const w = S.weather(s, realm.chain), x = S.metaMods(s); hard.hp *= (w.enemyHp || 1) * x.enemyHp; hard.atk *= (w.enemyAtk || 1) * x.enemyAtk;
+        const w = S.weather(s, realm.chain), x = S.metaMods(s); hard.hp *= (w.enemyHp || 1) * x.enemyHp; hard.atk *= (w.enemyAtk || 1) * x.enemyAtk * (run.enemyAtk || 1);
         return {
             actMods,
             mult: { maxHp: realm.power * tm.hpMult * run.enemyHp * pHp * hard.hp, atk: realm.power * tm.dmgMult * pAtk * hard.atk, mat: realm.power * tm.dmgMult * pAtk * hard.atk, def: tm.defMult * pDef, mdf: tm.defMult * pDef },
@@ -317,7 +439,7 @@ RR.sim = (function () {
     function makeBoss(s, run) {
         const realm = D.REALMS[run.realm], tm = D.tierMods(run.tier), pl = run.pressureLevel;
         const w = S.weather(s, realm.chain), x = S.metaMods(s);
-        const hard = (pl >= 1 ? 1.3 : 1) * (w.enemyHp || 1) * x.enemyHp, hardAtk = (pl >= 1 ? 1.15 : 1) * (w.enemyAtk || 1) * x.enemyAtk;
+        const hard = (pl >= 1 ? 1.3 : 1) * (w.enemyHp || 1) * x.enemyHp, hardAtk = (pl >= 1 ? 1.15 : 1) * (w.enemyAtk || 1) * x.enemyAtk * (run.enemyAtk || 1);
         const phases = realm.boss.phases.map(ph => ({
             maxHp: Math.round(ph.hp * 1.6 * tm.hpMult * run.enemyHp * hard), atk: (ph.damage / 2 + 5) * tm.dmgMult * hardAtk, mat: (ph.damage / 2 + 4) * tm.dmgMult * hardAtk,
             dr: ph.dr || 0, sprite: ph.sprite, abilities: ph.abilities || [],
@@ -401,7 +523,7 @@ RR.sim = (function () {
         run.combatX = node.x;
         run.phase = 'combat';
         fx(p, { type: 'combatStart' });
-        if (node.type === 'boss') { const R = D.REALMS[run.realm]; fx(p, { type: 'bossIntro', name: R.boss.name, sub: `${R.name} · Tier ${run.tier} · ${R.boss.phases.length} phases`, sprite: R.boss.phases[0].sprite, color: D.CHAINS[R.chain].color }); }
+        if (node.type === 'boss') { const R = D.REALMS[run.realm]; fx(p, { type: 'bossIntro', name: R.boss.name, sub: `${R.name} · ${run.delve ? 'Delve floor ' + run.delve.floor : 'Tier ' + run.tier} · ${R.boss.phases.length} phases`, sprite: R.boss.phases[0].sprite, color: D.CHAINS[R.chain].color }); }
         // Battle Tonic: Haste + Protect against bosses and elites
         if ((node.type === 'boss' || node.type === 'elite') && S.proj(s, 'p_tonic_recipes')) {
             for (const u of live) if (usePotion(s, p, 'battle_tonic')) { CB.addStatus(B, u, u, 'haste', 3); CB.addStatus(B, u, u, 'protect', 3); fx(p, { type: 'potion', who: u.uid, potion: 'battle_tonic' }); }
@@ -410,12 +532,15 @@ RR.sim = (function () {
 
     function usePotion(s, p, key) {
         const run = p.run;
-        if ((s.resources[key] || 0) <= 0) return false;
-        const carry = Math.max(0, S.mods(s).carry + (run.packCarry || 0) - (run.pressureLevel >= 2 ? 1 : 0));
+        if (run.noPotions || (s.resources[key] || 0) <= 0) return false;
+        const carry = Math.max(0, S.mods(s).carry + (run.packCarry || 0) + (run.delve ? dvUp(s, 'dv_satchel') : 0) - (run.pressureLevel >= 2 ? 1 : 0));
         if ((run.potions[key] || 0) >= carry) return false;
         s.resources[key]--; run.potions[key] = (run.potions[key] || 0) + 1;
         return true;
     }
+    // Company supply settings: potion thresholds (share of max HP/MP) and the auto-retreat line (0 = never).
+    const SUPPLY_DEFAULTS = { hp: 0.35, mp: 0.2, retreat: 0 };
+    function supplies(p) { return Object.assign({}, SUPPLY_DEFAULTS, p.supplies || {}); }
     function bestPotency(s) { let b = 1; for (const c of s.roster) b = Math.max(b, 1 + 0.01 * (S.skillLevel(c, 'alchemy') - 1)); return b; }
 
     function updateCombat(s, p, dt) {
@@ -427,8 +552,8 @@ RR.sim = (function () {
             // potions between turns
             for (const u of B.units) {
                 if (u.side !== 'p' || u.isSummon || !CB.alive(u)) continue;
-                if (u.hp < u.base.maxHp * 0.35 && usePotion(s, p, 'health_potion')) { CB.heal(B, null, u, u.base.maxHp * 0.5 * bestPotency(s)); fx(p, { type: 'potion', who: u.uid, potion: 'health_potion' }); }
-                if (u.base.maxMp && u.mp < u.base.maxMp * 0.2 && usePotion(s, p, 'mana_potion')) { u.mp = Math.min(u.base.maxMp, u.mp + u.base.maxMp * 0.5 * bestPotency(s)); fx(p, { type: 'potion', who: u.uid, potion: 'mana_potion' }); }
+                if (u.hp < u.base.maxHp * supplies(p).hp && usePotion(s, p, 'health_potion')) { CB.heal(B, null, u, u.base.maxHp * 0.5 * bestPotency(s)); fx(p, { type: 'potion', who: u.uid, potion: 'health_potion' }); }
+                if (u.base.maxMp && u.mp < u.base.maxMp * supplies(p).mp && usePotion(s, p, 'mana_potion')) { u.mp = Math.min(u.base.maxMp, u.mp + u.base.maxMp * 0.5 * bestPotency(s)); fx(p, { type: 'potion', who: u.uid, potion: 'mana_potion' }); }
             }
             if (res === 'lose') { wipe(s, p); return; }
             if (res === 'win') { endCombat(s, p); return; }
@@ -441,8 +566,8 @@ RR.sim = (function () {
         if (B.kind === 'boss') bossLoot(s, p);
         if (B.kind === 'elite') {
             const rel = relicInfo(s, p);
-            if (Math.random() < D.DROPS.eliteItem * (rel.extraItem ? 1.5 : 1)) rollItem(s, p, D.REALMS[run.realm].act, null, 'elite');
-            if (Math.random() < D.DROPS.eliteRelic) rollRelic(s, p, 'elite');
+            if (Math.random() < (run.dropMult || 1) * D.DROPS.eliteItem * (rel.extraItem ? 1.5 : 1)) rollItem(s, p, D.REALMS[run.realm].act, null, 'elite');
+            if (Math.random() < (run.dropMult || 1) * D.DROPS.eliteRelic) rollRelic(s, p, 'elite');
         }
         // clean up: surviving summons follow the company to the next fight; statuses fade
         run.summons = B.units.filter(u => u.side === 'p' && u.isSummon && u.hp > 0);
@@ -451,6 +576,17 @@ RR.sim = (function () {
         run.battle = null;
         run.phase = 'pause'; run.phaseT = 0.6; run.nodeIdx++;
         fx(p, { type: 'combatEnd' });
+        // Auto-retreat: leave with everything carried once the company is too hurt to risk the rest.
+        const line = supplies(p).retreat;
+        if (line && !run.delve && run.nodeIdx < run.nodes.length) {
+            const hp = run.party.reduce((a, u) => a + Math.max(0, u.hp), 0), max = run.party.reduce((a, u) => a + u.base.maxHp, 0);
+            if (hp < max * line) {
+                const res = bank(s, p, 1);
+                p.run = null; p.status = 'resting'; p.streak = 0; s.stats.retreats = (s.stats.retreats || 0) + 1;
+                plog(p, `Retreating at ${Math.round(100 * hp / max)}% HP with all the loot (+${U.fmt(res.gold)} gold).`, 'warn');
+                fx(p, { type: 'exit' });
+            }
+        }
     }
 
     function onEnemyDeath(s, p, en) {
@@ -458,6 +594,7 @@ RR.sim = (function () {
         s.stats.kills++; life(s).kills++;
         const bk = en.boss ? 'boss_' + run.realm : (en.baseName || en.key || en.name);
         s.persist.bestiary[bk] = (s.persist.bestiary[bk] || 0) + 1;
+        if (!run.delve) bountyProgress(s, b => b.kind === 'hunt' && b.realm === run.realm && run.tier >= b.tier);
         const lm = lootMultFor(s, p, run);
         const rel = relicInfo(s, p);
         const gm = (run.pressureLevel >= 3 ? 0.7 : 1) * rel.goldMult * (run.traitGold || 1);
@@ -497,8 +634,8 @@ RR.sim = (function () {
         fx(p, { type: 'chest', big: true, loot: Object.assign({}, realm.boss.bonus) });
         s.stats.bossKills++; life(s).bosses++;
         const rel = relicInfo(s, p);
-        if (Math.random() < D.DROPS.bossItem * (rel.extraItem ? 1.3 : 1)) rollItem(s, p, realm.act, null, 'boss');
-        if (Math.random() < D.DROPS.bossRelic) rollRelic(s, p, 'boss');
+        if (Math.random() < (run.dropMult || 1) * D.DROPS.bossItem * (rel.extraItem ? 1.3 : 1)) rollItem(s, p, realm.act, null, 'boss');
+        if (Math.random() < (run.dropMult || 1) * D.DROPS.bossRelic) rollRelic(s, p, 'boss');
         plog(p, `${realm.boss.name} defeated!`, 'success'); cue('level_up', { semitones: -3 });
         run.bossDown = true;
         if (s.challenge && D.CHALLENGES[s.challenge]?.goal === realm.chain) completeChallenge(s);
@@ -539,8 +676,8 @@ RR.sim = (function () {
         for (const k in got) run.loot[k] = (run.loot[k] || 0) + got[k];
         fx(p, { type: 'chest', loot: got, gold: g });
         const rel = relicInfo(s, p);
-        if (Math.random() < D.DROPS.chestItem * (rel.extraItem ? 1.5 : 1)) rollItem(s, p, realm.act, null, 'chest');
-        if (Math.random() < D.DROPS.chestRelic) rollRelic(s, p, 'chest');
+        if (Math.random() < (run.dropMult || 1) * D.DROPS.chestItem * (rel.extraItem ? 1.5 : 1)) rollItem(s, p, realm.act, null, 'chest');
+        if (Math.random() < (run.dropMult || 1) * D.DROPS.chestRelic) rollRelic(s, p, 'chest');
     }
 
     function triggerTrap(s, p, mult = 1) {
@@ -558,18 +695,24 @@ RR.sim = (function () {
         if (!run.party.some(u => u.hp > 0)) wipe(s, p);
     }
 
-    function startOpportunity(s, p) {
+    const RANDOM_OPPS = Object.keys(D.OPPORTUNITIES).filter(k => !D.OPPORTUNITIES[k].chain);
+    function startOpportunity(s, p, node = {}) {
         const run = p.run;
         const evs = Object.keys(D.REALM_EVENTS).filter(k => D.REALM_EVENTS[k].realms.has(run.realm));
-        const key = evs.length && Math.random() < 0.5 ? 'rb:' + U.pick(evs) : U.pick(Object.keys(D.OPPORTUNITIES));
+        const key = node.key || (evs.length && Math.random() < 0.5 ? 'rb:' + U.pick(evs) : U.pick(RANDOM_OPPS));
         const id = 'o' + Math.floor(s.time * 1000) + p.id;
         s.opportunities.push({ id, party: p.id, key, remaining: OPP_TIMER, total: OPP_TIMER, member: U.pick(run.party.filter(u => u.hp > 0))?.cid });
-        run.phase = 'opportunity'; run.oppId = id; cue('event');
+        run.phase = 'opportunity'; run.oppId = id;
+        // A standing answer (set from the prompt) resolves it at once, without stopping the game.
+        const always = s.settings.oppAlways?.[key];
+        if (always !== undefined && oppDef(key)?.choices[always]) { resolveOpportunity(s, id, always, true, true); return; }
+        cue('event');
         fx(p, { type: 'opportunity' });
     }
     function oppDef(key) { return key.startsWith('rb:') ? D.REALM_EVENTS[key.slice(3)] : D.OPPORTUNITIES[key]; }
 
-    function resolveOpportunity(s, oppId, choiceIdx, auto = false) {
+    // standing: answered by a standing answer (counts as the player's own choice, but is logged as such).
+    function resolveOpportunity(s, oppId, choiceIdx, auto = false, standing = false) {
         const i = s.opportunities.findIndex(o => o.id === oppId);
         if (i < 0) return;
         const o = s.opportunities[i];
@@ -581,7 +724,7 @@ RR.sim = (function () {
         const ch = def.choices[choiceIdx];
         if (!auto) { s.stats.opportunities++; life(s).opps++; }
         const who = charById(s, o.member);
-        plog(p, `${def.title}: ${ch.label}${auto ? ' (auto)' : ''}.`, auto ? 'info' : 'success');
+        plog(p, `${def.title}: ${ch.label}${standing ? ' (standing answer)' : auto ? ' (auto)' : ''}.`, auto ? 'info' : 'success');
         const found = applyOppEffect(s, p, ch.effect, who) || {};
         if (ch.result) plog(p, ch.result.replace(/\{name\}/g, who?.name || 'someone').replace(/\{item\}/g, found.item || 'an item').replace(/\{relic\}/g, found.relic || 'a relic')
             .replace(/\b\d+ XP\b/g, 'XP').replace(/\b\d+ gold\b/g, 'gold'), 'info');
@@ -602,6 +745,12 @@ RR.sim = (function () {
         if (eff.extraCombat) insertNode(run, { type: 'combat', countMult: eff.extraCombat });
         if (eff.eliteFight || eff.battle) insertNode(run, { type: realm.fights?.elite?.length ? 'elite' : 'combat' });
         if (eff.nextChestMult) run.nextChestMult = eff.nextChestMult;
+        if (eff.follow) {
+            // Plant the follow-up a node or two ahead, before any boss.
+            const end = run.nodes.length - (run.nodes[run.nodes.length - 1]?.type === 'boss' ? 1 : 0);
+            const at = Math.min(end, run.nodeIdx + 2 + U.randInt(0, 1));
+            run.nodes.splice(at, 0, { type: 'opportunity', key: eff.follow }); layoutNodes(run.nodes);
+        }
         if (eff.chestMult) rollChest(s, p, eff.chestMult);
         if (eff.trap) triggerTrap(s, p, eff.trap);
         if (eff.healPct) for (const u of run.party) if (u.hp > 0) {
@@ -636,7 +785,23 @@ RR.sim = (function () {
     // ── Run update ───────────────────────────────────────────────────────────
     function walkSpeed(s, run) {
         const ms = mastery(s, run.realm).level;
-        return BASE_WALK / S.mods(s).walk * (1 + 0.005 * (ms - 1)) * (1 + (run.travel || 0));
+        const early = D.REALMS[run.realm].act === 1 ? D.TRAIL.earlyWalk : 1;
+        return BASE_WALK / S.mods(s).walk * early * (1 + 0.005 * (ms - 1)) * (1 + (run.travel || 0));
+    }
+    // A small find while walking: realm loot, a coin pouch, a potion, or a lure that draws a Rift Glint.
+    function trailFind(s, p) {
+        const run = p.run, realm = D.REALMS[run.realm];
+        const kind = U.weighted(Object.entries(D.TRAIL_FINDS).map(([k, v]) => ({ k, weight: v.weight }))).k;
+        const lm = lootMultFor(s, p, run), loot = {};
+        let gold = 0;
+        if (kind === 'forage') { const d = U.weighted(realm.loot); const n = Math.max(1, Math.round(U.roll(d.amount) * 0.5 * lm)); run.loot[d.resource] = (run.loot[d.resource] || 0) + n; loot[d.resource] = n; }
+        else if (kind === 'coins') { gold = Math.max(1, Math.round(4 * realm.difficulty * lm * S.mods(s).gold)); run.gold += gold; }
+        else if (kind === 'potion') { run.loot.health_potion = (run.loot.health_potion || 0) + 1; loot.health_potion = 1; }
+        else if (!s.glint && s.nextGlintAt > s.time + 5) s.nextGlintAt = s.time + 1;
+        else return;   // a lure with a glint already out finds nothing
+        s.stats.trailFinds = (s.stats.trailFinds || 0) + 1;
+        plog(p, D.TRAIL_FINDS[kind].text + (gold ? ` (+${U.fmt(gold)} gold)` : Object.keys(loot).length ? ` (${Object.entries(loot).map(([k, v]) => `${v} ${D.RESOURCES[k].name || U.titleCase(k)}`).join(', ')})` : '') + '.');
+        if (gold || Object.keys(loot).length) fx(p, { type: 'chest', loot, gold });
     }
     function updateRun(s, p, dt) {
         const run = p.run;
@@ -645,9 +810,10 @@ RR.sim = (function () {
                 const node = run.nodes[run.nodeIdx];
                 const target = node ? node.x - 20 : (run.nodes.length + 1) * NODE_GAP;
                 run.pos = Math.min(target, run.pos + walkSpeed(s, run) * dt);
+                if (Math.random() < D.TRAIL.rate * dt) trailFind(s, p);
                 for (const u of run.party) if (u.hp > 0 && u.base.maxMp) u.mp = Math.min(u.base.maxMp, u.mp + u.base.maxMp * 0.03 * dt);
                 if (run.pos >= target) {
-                    if (!node) { run.phase = 'return'; run.phaseT = 1.2; fx(p, { type: 'exit' }); break; }
+                    if (!node) { if (run.delve) { nextFloor(s, p); break; } run.phase = 'return'; run.phaseT = 1.2; fx(p, { type: 'exit' }); break; }
                     enterNode(s, p, node);
                 }
                 break;
@@ -662,7 +828,7 @@ RR.sim = (function () {
     function enterNode(s, p, node) {
         const run = p.run;
         if (node.type === 'combat' || node.type === 'boss' || node.type === 'elite') startCombat(s, p, node);
-        else if (node.type === 'opportunity') startOpportunity(s, p);
+        else if (node.type === 'opportunity') startOpportunity(s, p, node);
         else { run.phase = 'event'; run.phaseT = node.type === 'chest' ? 1.0 : 0.7; run.event = node.type; fx(p, { type: node.type === 'chest' ? 'chestOpen' : 'trapSpring' }); }
     }
     function resolveEvent(s, p) {
@@ -697,13 +863,20 @@ RR.sim = (function () {
         rs.unlockedTier = Math.min(S.maxTier(s), Math.max(rs.unlockedTier, run.tier + 1));
         const ms = mastery(s, run.realm);
         ms.xp += realm.difficulty * Math.sqrt(run.tier) * (S.proj(s, 'p_mastery_insight') ? 2 : 1) * (1 + run.pressure.bonus) * anchoredBonus(s, run.realm);
-        while (ms.level < 99 && ms.xp >= masteryNeed(ms.level)) { ms.xp -= masteryNeed(ms.level); ms.level++; plog(p, `${realm.name} mastery ${ms.level}!`, 'success'); }
+        while (ms.level < 99 && ms.xp >= masteryNeed(ms.level)) {
+            ms.xp -= masteryNeed(ms.level); ms.level++; plog(p, `${realm.name} mastery ${ms.level}!`, 'success');
+            const perk = D.MASTERY_PERKS.find(x => x.at === ms.level);
+            if (perk) { S.addLog(s, `★ ${realm.name} mastery ${ms.level}: ${perk.name}. ${perk.desc}`, 'story'); cue('promote'); }
+        }
         // Rift Pressure: beating a boss at your highest pressure opens the next one.
         if (run.bossDown && run.pressureLevel >= s.pressureUnlocked && s.pressureUnlocked < D.PRESSURE.length - 1) {
             s.pressureUnlocked = run.pressureLevel + 1;
             S.addLog(s, `Rift Pressure ${D.PRESSURE[s.pressureUnlocked].name} is now available. Higher pressure, richer rewards.`, 'project');
         }
         s.stats.runs++; p.stats.runs++; p.stats.wins++; life(s).runs++;
+        growBonds(s, run.party.map(u => u.cid));
+        const drank = Object.entries(run.potions).some(([k, v]) => k !== 'loot_elixir' && v > 0);
+        bountyProgress(s, b => b.realm === run.realm && run.tier >= b.tier && (b.kind === 'clear' || (b.kind === 'boss' && run.bossDown) || (b.kind === 'careful' && !drank)));
         p.history.push(1); if (p.history.length > 20) p.history.shift();
         p.streak++;
         plog(p, `Run complete: +${U.fmt(res.gold)} gold${Object.keys(res.got).length ? ', ' + Object.entries(res.got).map(([k, v]) => `${U.fmt(v)} ${U.titleCase(k)}`).join(', ') : ''}.`, 'success');
@@ -714,6 +887,7 @@ RR.sim = (function () {
     }
 
     function wipe(s, p) {
+        if (p.run?.delve) { endDelve(s, p, 'fell'); return; }
         const run = p.run;
         const res = bank(s, p, 0.5);
         realmStats(s, run.realm).wipes++;
@@ -741,6 +915,125 @@ RR.sim = (function () {
         }
     }
 
+    // ── Bounty Board ─────────────────────────────────────────────────────────
+    function bountyText(b) {
+        const R = b.realm && D.REALMS[b.realm]?.name, T = `Tier ${b.tier}+`;
+        return { hunt: `Defeat ${b.need} foes in ${R} at ${T}`, clear: `Clear ${R} ${b.need} times at ${T}`, boss: `Slay the boss of ${R} at ${T}`,
+            careful: `Clear ${R} at ${T} without drinking a potion`, delve: `Reach floor ${b.need} of the Deep Delve in one dive` }[b.kind];
+    }
+    function makeBounty(s, taken) {
+        const realms = D.REALM_ORDER.filter(k => s.unlockedRealms[k] && (s.realmStats[k]?.clears || 0) > 0);
+        if (!realms.length) return null;
+        const kinds = Object.entries(D.BOUNTY_KINDS).filter(([k]) => k !== 'delve' || (delveUnlocked(s) && s.persist.delve.best >= 5)).map(([k, v]) => ({ k, weight: v.weight }));
+        for (let tries = 0; tries < 12; tries++) {
+            const kind = U.weighted(kinds).k, realm = U.pick(realms.slice(-6));
+            if (kind === 'boss' && !D.REALMS[realm].boss) continue;
+            const rs = realmStats(s, realm), top = Math.max(1, rs.maxTier || 1);
+            const stretch = kind === 'clear' && rs.unlockedTier > top && U.chance(0.4);
+            const b = { id: 'b' + Math.floor(s.time) + '_' + tries + '_' + U.randInt(0, 999), kind, realm: kind === 'delve' ? null : realm, tier: stretch ? top + 1 : top, have: 0, done: false };
+            b.need = { hunt: 15 + 5 * top, clear: 3, boss: 1, careful: 1, delve: Math.max(5, s.persist.delve.best - 2) }[kind];
+            const key = kind + ':' + b.realm;
+            if (taken.has(key)) continue;
+            taken.add(key);
+            const K = D.BOUNTY_KINDS[kind], mins = K.gold + (stretch ? 3 : 0);
+            b.reward = { gold: Math.max(D.BOUNTY.minGold, Math.round(incomeRate(s) * 60 * mins)), seals: K.seals + (stretch ? 1 : 0) };
+            return b;
+        }
+        return null;
+    }
+    function rollBounties(s) {
+        const taken = new Set(), list = [];
+        for (let i = 0; i < D.BOUNTY.slots; i++) { const b = makeBounty(s, taken); if (b) list.push(b); }
+        s.bounties = { list, refreshAt: s.time + D.BOUNTY.refresh };
+    }
+    function updateBounties(s) {
+        if (!S.proj(s, 'p_bounty_board')) return;
+        if (!s.bounties || s.time >= s.bounties.refreshAt || (!s.bounties.list.length && s.time >= (s.bounties.retryAt || 0))) { rollBounties(s); s.bounties.retryAt = s.time + 60; }
+    }
+    function bountyProgress(s, test, amount = 1, set = false) {
+        if (!s.bounties) return;
+        for (const b of s.bounties.list) {
+            if (b.done || !test(b)) continue;
+            b.have = set ? Math.max(b.have, amount) : b.have + amount;
+            if (b.have >= b.need) {
+                b.have = b.need; b.done = true;
+                addRes(s, 'gold', b.reward.gold); s.seals = (s.seals || 0) + b.reward.seals; s.stats.bounties = (s.stats.bounties || 0) + 1;
+                S.addLog(s, `✔ Bounty complete: ${bountyText(b)}. +${U.fmt(b.reward.gold)} gold, +${b.reward.seals} Seal${b.reward.seals > 1 ? 's' : ''}.`, 'project'); cue('project');
+            }
+        }
+    }
+    function bountyRerollCost(s) { return { gold: Math.max(D.BOUNTY.rerollMin, Math.round(incomeRate(s) * 60 * D.BOUNTY.rerollIncomeMin)) }; }
+
+    // ── Goals: the "Next steps" card and the Projects teasers ────────────────
+    // A building shows in the Camp once its project is done and its reveal totals are met (or it was seen).
+    function buildingRevealed(s, k) {
+        const b = D.BUILDINGS[k];
+        if (b.unlock && !S.proj(s, b.unlock)) return false;
+        if (S.bld(s, k) || !b.reveal || s.seenBuildings[k]) return true;
+        return Object.entries(b.reveal).every(([r, v]) => (s.stats.lifetime[r] || 0) >= v);
+    }
+    // How far the stockpile is toward a cost, 0–1, decided by the scarcest resource. Also returns that
+    // resource's "have/need" text for display.
+    function costProgress(s, cost) {
+        let f = 1, txt = '';
+        for (const k in cost) { const r = (s.resources[k] || 0) / cost[k]; if (r < f) { f = r; txt = `${U.fmt(Math.floor(s.resources[k] || 0))}/${U.fmt(cost[k])} ${D.RESOURCES[k]?.name || U.titleCase(k)}`; } }
+        return { frac: U.clamp(f, 0, 1), txt };
+    }
+    // Projects that haven't appeared yet, in PROJECTS order (roughly the order you reach them).
+    // Projects that share a trigger share a hint, so each hint is listed once: [{ key, hint, cur, need }].
+    function projectTeasers(s) {
+        const out = [], seen = new Set();
+        for (const k in D.PROJECTS) {
+            const P = D.PROJECTS[k];
+            if (s.projects[k] || !P.need || seen.has(P.hint)) continue;
+            seen.add(P.hint);
+            const [cur, need] = P.need(s);
+            out.push({ key: k, hint: P.hint, cur: Math.min(cur, need), need });
+        }
+        return out;
+    }
+    // Up to n next steps for a newer player. Things you can do right now come first, then the
+    // goals closest to done. Each: { key, text, frac (0–1 or null), progress (text or ''), tab, ready }.
+    function goals(s, n = 3) {
+        const out = [];
+        // A defeated company with no Field Medic waits forever, which is easy to miss.
+        for (const p of s.parties) if (p.status === 'defeated' && !isFinite(p.resumeAt))
+            out.push({ key: 'wipe:' + p.id, text: `${p.name} was defeated. Press Resume on its lane (or Resume −1 tier).`, frac: 1, progress: '', tab: 'expeditions', ready: true, urgent: true });
+        for (const k in s.projects) if (s.projects[k] === 'available') {
+            const P = D.PROJECTS[k], ok = canAfford(s, P.cost), c = costProgress(s, P.cost);
+            out.push({ key: 'proj:' + k, text: ok ? `Begin the ${P.name} project.` : `Save up for the ${P.name} project.`, frac: ok ? 1 : c.frac, progress: ok ? '' : c.txt, tab: 'projects', ready: ok, saving: !ok });
+        }
+        for (const k in D.BUILDINGS) {
+            if (S.bld(s, k) || !buildingRevealed(s, k) || !D.BUILDINGS[k].first) continue;
+            const cost = act.buildingCost(s, k), ok = canAfford(s, cost), c = costProgress(s, cost);
+            out.push({ key: 'bld:' + k, text: ok ? `Build a ${D.BUILDINGS[k].name} in the Camp.` : `Save up for a ${D.BUILDINGS[k].name}.`, frac: ok ? 1 : c.frac, progress: ok ? '' : c.txt, tab: 'camp', ready: ok, saving: !ok });
+        }
+        // The next realm to discover (one per chain at most, earliest first).
+        const chainsSeen = new Set();
+        for (const k of D.REALM_ORDER) {
+            const R = D.REALMS[k], r = R.requires;
+            if (s.unlockedRealms[k] || !r || !r.realm || !s.unlockedRealms[r.realm] || chainsSeen.has(R.chain)) continue;
+            chainsSeen.add(R.chain);
+            const need = r.clears || 1, cur = Math.min(need, realmStats(s, r.realm).clears);
+            const what = R.chain !== D.REALMS[r.realm].chain ? `the ${D.CHAINS[R.chain].name} chain` : 'a new realm';
+            out.push({ key: 'realm:' + k, text: `Clear ${D.REALMS[r.realm].name}${need > 1 ? ` ${need}×` : ''} to discover ${what}.`, frac: cur / need, progress: need > 1 ? `${cur}/${need}` : '', tab: 'expeditions' });
+        }
+        for (const k in D.BUILDINGS) {
+            const b = D.BUILDINGS[k];
+            if (!b.reveal || buildingRevealed(s, k) || (b.unlock && !S.proj(s, b.unlock))) continue;
+            const [res, need] = Object.entries(b.reveal)[0], cur = Math.min(need, Math.floor(s.stats.lifetime[res] || 0));
+            out.push({ key: 'reveal:' + k, text: `Collect ${U.fmt(need)} ${(D.RESOURCES[res].name || U.titleCase(res))} to discover a new building.`, frac: cur / need, progress: `${U.fmt(cur)}/${U.fmt(need)}`, tab: 'camp' });
+        }
+        for (const t of projectTeasers(s).slice(0, 2)) out.push({ key: 'tease:' + t.key, text: `${t.hint} A new project will appear.`, frac: t.cur / t.need, progress: t.need > 1 ? `${U.fmt(t.cur)}/${U.fmt(t.need)}` : '', tab: 'projects' });
+        // Order: a stuck company, up to two things you can do now, the next realm (the main path forward),
+        // things you're saving up for, then the remaining goals by progress.
+        const ready = out.filter(g => g.ready).sort((a, b) => (b.urgent ? 1 : 0) - (a.urgent ? 1 : 0)).slice(0, 2);
+        const realm = out.find(g => g.key.startsWith('realm:'));
+        const left = out.filter(g => !ready.includes(g) && g !== realm && !g.ready);
+        const rest = left.sort((a, b) => (b.saving ? 1 : 0) - (a.saving ? 1 : 0) || b.frac - a.frac);
+        return [...ready, ...(realm ? [realm] : []), ...rest].slice(0, n);
+    }
+
     // ── Parties ──────────────────────────────────────────────────────────────
     function updateParty(s, p, dt) {
         if (p.status === 'run') { updateRun(s, p, dt); return; }
@@ -749,7 +1042,7 @@ RR.sim = (function () {
             return;
         }
         const chk = canStart(s, p);
-        if (chk.ok) startRun(s, p, chk.cost);
+        if (chk.ok) (p.mode === 'delve' && delveUnlocked(s) ? startDelve : startRun)(s, p, chk.cost);
         else if (chk.reason === 'tired') { if (quartermaster(s, p, chk.tired, chk.cost)) return; p.status = 'resting'; }
         else p.status = chk.reason === 'busy' ? 'resting' : 'idle';
     }
@@ -852,7 +1145,8 @@ RR.sim = (function () {
             const active = s.parties.filter(p => p.status === 'run');
             s.nextGlintAt = s.time + glintInterval(s);
             if (!active.length) return;
-            const key = U.weighted(Object.entries(D.GLINTS).map(([k, v]) => ({ k, weight: v.weight }))).k;
+            const late = (s.persist.collapses || 0) > 0;
+            const key = U.weighted(Object.entries(D.GLINTS).filter(([, v]) => late || !v.late).map(([k, v]) => ({ k, weight: v.weight }))).k;
             const life = S.proj(s, 'p_glint_lure') ? 18 : 12;
             cue('glint');
             s.glint = { key, party: U.pick(active).id, x: U.rand(0.45, 0.9), y: U.rand(0.2, 0.6), remaining: life, total: life };
@@ -870,6 +1164,8 @@ RR.sim = (function () {
             const gold = Math.max(40, Math.round(incomeRate(s) * 90));
             addRes(s, 'gold', gold); msg = `Windfall: +${U.fmt(gold)} gold`;
         } else if (g.key === 'second_wind') for (const c of s.roster) c.stamina = S.STAMINA_MAX;
+        else if (g.key === 'relic') { const p = s.parties.find(q => q.id === g.party) || s.parties[0]; const k = rollRelic(s, p, 'boss'); msg = k ? `Relic Glint: ${C.relics[k].name}` : 'Relic Glint (a duplicate, sold)'; }
+        else if (g.key === 'echo') { s.echoGlints = (s.echoGlints || 0) + 1; msg = `Echo Glint: +${s.echoGlints}% collapse value this run`; }
         S.addLog(s, `✦ Rift Glint: ${msg}!`, 'glint');
         return msg;
     }
@@ -918,6 +1214,30 @@ RR.sim = (function () {
         if (key !== 'clear') { S.addLog(s, `☁ Rift weather: ${w.name}. ${w.desc}`, 'glint'); cue('notify'); }
     }
 
+    // Weather Vane actions (building). Shared cooldown, measured in game time.
+    function vaneCost(s) { const v = D.VANE; return { gold: Math.round(Math.max(v.min, incomeRate(s) * 60 * v.incomeMin) * Math.pow(0.9, Math.max(0, S.bld(s, 'weather_vane') - 1))) }; }
+    function vaneReady(s) { return S.bld(s, 'weather_vane') > 0 && s.time >= (s.vaneAt || 0); }
+    function vaneLock(s) {
+        if (!S.bld(s, 'weather_vane')) return 'Build a Weather Vane first.';
+        if (!s.weather) return 'No weather yet.';
+        if (!vaneReady(s)) return `The vane is still settling (${U.fmtTime(s.vaneAt - s.time)}).`;
+        if (!canAfford(s, vaneCost(s))) return `Needs ${U.fmt(vaneCost(s).gold)} gold.`;
+        return null;
+    }
+    function vaneUse(s, how) {
+        const e = vaneLock(s); if (e) return e;
+        pay(s, vaneCost(s)); s.vaneAt = s.time + D.VANE.cooldown;
+        if (how === 'hold') {
+            const secs = D.VANE.holdSeconds + 60 * Math.max(0, S.bld(s, 'weather_vane') - 1);
+            s.weather.until += secs;
+            S.addLog(s, `☁ The vane holds the ${D.WEATHER[s.weather.key].name} for ${U.fmtTime(secs)} more.`, 'glint');
+        } else {
+            const key = s.weather.next;
+            s.weather = { key, until: s.time + U.rand(600, 900), next: rollWeather(s, key) };
+            S.addLog(s, `☁ The vane turns the winds: ${D.WEATHER[key].name}. ${D.WEATHER[key].desc}`, 'glint');
+        }
+        return null;
+    }
     function updateAchievements(s) {
         const A = s.persist.achievements || (s.persist.achievements = {}), L = life(s);
         for (const k in D.ACHIEVEMENTS) {
@@ -953,7 +1273,7 @@ RR.sim = (function () {
         for (const o of s.opportunities.slice()) { o.remaining -= realDt; if (o.remaining <= 0) resolveOpportunity(s, o.id, null, true); }
         updateGlints(s, dt, realDt);
         slowAcc += dt;
-        if (slowAcc >= 1) { slowAcc = 0; updateWeather(s); updateAchievements(s); sampleIncome(s); updateProjects(s); updateLedger(s); updateMerchant(s); checkRealmUnlocks(s); }
+        if (slowAcc >= 1) { slowAcc = 0; updateWeather(s); updateAchievements(s); sampleIncome(s); updateProjects(s); updateLedger(s); updateMerchant(s); checkRealmUnlocks(s); updateBounties(s); }
     }
 
     // ── Gear helpers ─────────────────────────────────────────────────────────
@@ -1150,7 +1470,9 @@ RR.sim = (function () {
             if ((s.resources.tome || 0) < D.TOME_LORE_COST) return `Needs ${D.TOME_LORE_COST} Arcane Tomes.`;
             const ms = mastery(s, realmKey); if (ms.level >= 99) return 'Mastery maxed.';
             s.resources.tome -= D.TOME_LORE_COST; ms.level++;
-            return `${D.REALMS[realmKey].name} mastery ${ms.level}.`;
+            const perk = D.MASTERY_PERKS.find(x => x.at === ms.level);
+            if (perk) S.addLog(s, `★ ${D.REALMS[realmKey].name} mastery ${ms.level}: ${perk.name}. ${perk.desc}`, 'story');
+            return `${D.REALMS[realmKey].name} mastery ${ms.level}.${perk ? ` New perk: ${perk.name}.` : ''}`;
         },
         enchant(s, uid) {
             const it = s.items[uid]; if (!it) return 'No such item.';
@@ -1206,6 +1528,81 @@ RR.sim = (function () {
             if (K.level(c) > before) onLevelUp(s, c, before);
             return `${c.name} studies the tome (+${U.fmt(gain)} XP).`;
         },
+        // Switch a company between looping its realm and diving the Deep Delve.
+        rerollBounties(s) {
+            if (!S.proj(s, 'p_bounty_board')) return 'Build the Bounty Board first.';
+            const c = bountyRerollCost(s); if (!canAfford(s, c)) return `Needs ${U.fmt(c.gold)} gold.`;
+            pay(s, c); rollBounties(s); return null;
+        },
+        buySeal(s, key, slot) {
+            const item = D.SEAL_SHOP[key]; if (!item) return 'Unknown.';
+            if ((s.seals || 0) < item.cost) return `Needs ${item.cost} Bounty Seals.`;
+            if (key === 'slot_cache') {
+                if (!S.SLOTS.includes(slot)) return 'Pick a slot.';
+                const act = Math.max(1, ...D.REALM_ORDER.filter(k => s.unlockedRealms[k]).map(k => D.REALMS[k].act));
+                const w = D.RARITY_BY_ACT[act], rar = U.weighted(['uncommon', 'rare', 'legendary'].map(k => ({ k, weight: w[k] || 0 })).filter(x => x.weight)).k;
+                const pool = Object.keys(C.items).filter(k => C.items[k].slot === slot && (C.items[k].rarity || 'common') === rar);
+                if (!pool.length) return 'Nothing fits that slot right now.';
+                s.seals -= item.cost;
+                const uid = S.makeItem(s, U.pick(pool), 0, act), it = C.items[s.items[uid].key];
+                S.addLog(s, `The Quartermaster's Crate holds ${it.name} (${rar}).`, rar === 'uncommon' ? 'info' : 'rare');
+                return { item: `${it.name} (${rar})` };
+            }
+            s.seals -= item.cost;
+            if (key === 'tomes') addRes(s, 'tome', 2);
+            if (item.res) for (const k in item.res) addRes(s, k, item.res[k]);
+            return { item: item.name };
+        },
+        setMutator(s, partyId, key, on) {
+            const p = s.parties.find(q => q.id === partyId); if (!p || !D.MUTATORS[key]) return;
+            if (s.pressureUnlocked < D.MUTATOR_UNLOCK) return `Mutators open with Rift Pressure ${D.PRESSURE[D.MUTATOR_UNLOCK].name.split(':')[0]}.`;
+            p.mutators = Object.assign({}, p.mutators, { [key]: !!on });
+            return null;
+        },
+        setMode(s, partyId, mode) {
+            const p = s.parties.find(q => q.id === partyId); if (!p) return;
+            if (mode === 'delve' && !delveUnlocked(s)) return 'The Deep Delve opens after your first collapse.';
+            if (mode === 'delve' && s.parties.some(q => q !== p && q.mode === 'delve')) return 'Only one company can delve at a time.';
+            p.mode = mode === 'delve' ? 'delve' : null;
+            return null;
+        },
+        buyDelveUpgrade(s, key) {
+            const u = D.DELVE_UPGRADES[key], P = s.persist.delve; if (!u) return 'Unknown upgrade.';
+            const lv = P.upgrades[key] || 0; if (lv >= u.max) return 'Maxed.';
+            const c = u.cost(lv); if (P.marks < c) return `Needs ${c} Delve Marks.`;
+            P.marks -= c; P.upgrades[key] = lv + 1; return null;
+        },
+        buyCache(s, key) {
+            const c = D.DELVE_CACHES[key], P = s.persist.delve; if (!c) return 'Unknown cache.';
+            if (P.marks < c.cost) return `Needs ${c.cost} Delve Marks.`;
+            P.marks -= c.cost;
+            const act = Math.max(1, ...D.REALM_ORDER.filter(k => s.unlockedRealms[k]).map(k => D.REALMS[k].act));
+            const uid = rollItem(s, s.parties[0], act, c.rarity, 'cache');
+            return { item: C.items[s.items[uid].key].name };
+        },
+        empowerRelic(s, key) {
+            const r = C.relics[key]; if (!r) return 'Unknown relic.';
+            if (!D.relicEmpowerable(r)) return `${r.name} can't be empowered.`;
+            const P = s.persist; P.relicLv = P.relicLv || {};
+            const lv = P.relicLv[key] || 0; if (lv >= D.RELIC_EMPOWER.max) return 'Fully empowered.';
+            const c = D.RELIC_EMPOWER.cost(lv); if (P.delve.marks < c) return `Needs ${c} Delve Marks.`;
+            P.delve.marks -= c; P.relicLv[key] = lv + 1;
+            S.addLog(s, `✦ ${r.name} is empowered to level ${lv + 1}.`, 'rare');
+            return null;
+        },
+        // Pick a build for one of an adventurer's classes. Respecs at once (applies from the next run if away).
+        setBuild(s, cid, job, key) {
+            const c = charById(s, cid); if (!c) return 'No such adventurer.';
+            if (!K.jobs(c).includes(job) || !K.builds(job).some(b => b.key === key)) return 'That build is not available.';
+            if (K.buildOf(c, job)?.key === key) return null;
+            const cost = D.respecCost(S.level(c));
+            if (!canAfford(s, cost)) return `Changing build costs ${U.fmt(cost.gold)} gold.`;
+            pay(s, cost);
+            c.build = Object.assign({}, c.build, { [job]: key });
+            K.respec(c);
+            S.addLog(s, `${c.name} retrains as a ${K.className(job)}: ${K.buildOf(c, job).name}.`, 'info');
+            return null;
+        },
         promote(s, cid, to) { const c = charById(s, cid); if (!c) return; if (!K.promote(c, to)) return 'Cannot promote yet.'; S.addLog(s, `${c.name} promotes to ${K.className(to)}!`, 'story'); K.autoSpend(c); return null; },
         setAutoPromote(s, cid, to) { const c = charById(s, cid); if (c) { c.autoPromote = to || null; if (to && K.canPromote(c)) act.promote(s, cid, to); } },
         assign(s, charId, partyId) {
@@ -1233,11 +1630,12 @@ RR.sim = (function () {
         retreat(s, partyId) {
             const p = s.parties.find(q => q.id === partyId);
             if (!p || p.status !== 'run') return;
+            if (p.run.delve) { endDelve(s, p, 'retreat'); p.running = false; return; }
             const o = s.opportunities.find(o => o.party === p.id); if (o) s.opportunities.splice(s.opportunities.indexOf(o), 1);
             bank(s, p, 0.5); p.run = null; p.status = 'resting'; p.running = false; p.streak = 0;
             plog(p, 'Retreated. Half the loot salvaged.', 'warn');
         },
-        sell, clickGlint, resolveOpportunity, resumeParty,
+        sell, clickGlint, resolveOpportunity, resumeParty, vaneUse,
     };
 
     // ── Forecast: silent simulated runs on a throwaway copy of the state ─────
@@ -1280,6 +1678,7 @@ RR.sim = (function () {
     // Parts of the collapse value (unrounded), shared by collapseValue and the UI tooltip.
     // Rift Pressure counts: each realm's depth grows 15% per pressure level you've cleared it at.
     const PRESSURE_VALUE = 0.15;
+    const MASTERY_VALUE = 0.25;   // collapse value per realm mastery level above 1, summed over every realm
     function collapseBreakdown(s) {
         let base = 0, pressure = 0;
         for (const k in s.realmStats) {
@@ -1288,10 +1687,14 @@ RR.sim = (function () {
         }
         const bosses = Object.keys(s.persist.bestiary).filter(k => k.startsWith('boss_')).length;
         const gold = Math.log10(Math.max(1, s.stats.lifetime.gold || 0));
-        const mult = S.metaMods(s).collapse;
-        return { depth: base / 3, pressure: pressure / 3, bosses: bosses * 4, bossCount: bosses, gold: gold * 1.5, lifetimeGold: s.stats.lifetime.gold || 0, mult };
+        const mult = S.metaMods(s).collapse * (1 + 0.01 * (s.echoGlints || 0));
+        // Mastery is kept through collapses and keeps growing, so collapse value never fully runs out.
+        let masteryLevels = 0;
+        for (const k in s.persist.mastery) masteryLevels += Math.max(0, (s.persist.mastery[k].level || 1) - 1);
+        return { depth: base / 3, pressure: pressure / 3, bosses: bosses * 4, bossCount: bosses, gold: gold * 1.5, lifetimeGold: s.stats.lifetime.gold || 0,
+            mastery: masteryLevels * MASTERY_VALUE, masteryLevels, delve: (s.persist.delve?.best || 0) * D.DELVE.value, delveBest: s.persist.delve?.best || 0, mult };
     }
-    function collapseValue(s) { const b = collapseBreakdown(s); return Math.floor((b.depth + b.pressure + b.bosses + b.gold) * b.mult); }
+    function collapseValue(s) { const b = collapseBreakdown(s); return Math.floor((b.depth + b.pressure + b.bosses + b.gold + b.mastery + b.delve) * b.mult); }
     // Shard payout multiplier: Shard Echo, and Freefall (double shards for a few collapses after a sever).
     function shardMult(s) { return (1 + 0.25 * S.an(s, 'a_shard_echo')) * (s.persist.freefall > 0 ? 2 : 1); }
     // Cookie Clicker style: you only gain shards for beating your best-ever collapse value.
@@ -1316,9 +1719,12 @@ RR.sim = (function () {
             const c = S.makeCharacter(ns, old.origin || old.job, old.race);
             Object.assign(c, { id: old.id, name: old.name, look: old.look, xp: old.xp * keep, trait: old.trait });
             if (veterans && old.origin) { c.origin = old.origin; c.job = old.job; c.row = old.row; }
-            K.autoSpend(c);
+            if (old.build) c.build = Object.assign({}, old.build);   // keep their build picks
+            K.respec(c);
             ns.roster.push(c);
         }
+        const kept = new Set(ns.roster.map(c => c.id));
+        for (const k in s.bonds || {}) { const [a, b] = k.split('-').map(Number); if (kept.has(a) && kept.has(b)) (ns.bonds = ns.bonds || {})[k] = s.bonds[k]; }
         if (keepAuto) for (const k of ['p_field_medic', 'p_forward_march', 'p_quartermaster']) if (s.projects[k] === 'done') ns.projects[k] = 'done';
         // Collapse milestones: a pocketed relic, and worn gravel paths.
         if (D.milestone(P, 'm_relic') && opts.relic && s.relics.includes(opts.relic)) ns.relics.push(opts.relic);
@@ -1458,6 +1864,7 @@ RR.sim = (function () {
         NODE_GAP, ROUND, OPP_TIMER, step, act, setFx, canStart, runCost, realmStats, mastery, masteryNeed, charById, partyOf, isAway, invMap,
         jobUnlocked, canAfford, runOf, incomeRate, collapse, collapseGain, collapseValue, collapseBreakdown, buyCollapseUpgrade, nodeLock, attuneKeystone, swapsLeft, shardMult, keepCap,
         challengeLock, completeChallenge, marketClosed, autoCollapseDue, autoKeepIds, severGain, nextEchoAt, severLock, siteOptions, keepsakeOptions, scarSpent, sever, buyAnchorUpgrade, anchoredBonus, addRes, pickBrew, oppDef, relicInfo,
+        bountyText, bountyRerollCost, bondsOf, bondBonus, vaneCost, vaneLock, supplies, goals, projectTeasers, buildingRevealed, masteryPerk, nextMasteryPerk, delveUnlocked, delveStartFloor, delveFloorRealm, delveTier, dvUp, relicLv, relicSets,
         forecast, staminaRegen, checkChance, beastsUnlocked, beastOf, packBonus, recipeBlocker, craftCost, enchantCostFor, salvageValue, rerollCostFor, buyPrice, contractCost, affixTierOf, bestSmith, discount, lootMultFor,
     };
 })();

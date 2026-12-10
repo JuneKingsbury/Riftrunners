@@ -38,12 +38,49 @@ RR.main = (function () {
         s.persist.timeShards = Math.min(S.shardCap(s), before + seconds * offlineRate(s));
         const got = s.persist.timeShards - before;
         if (announce && got > 0) {
+            const summary = takeSummary(s);
             UI.modal(`<h2>Welcome back!</h2><p>You were away for <b>${U.fmtTime(seconds)}</b>.</p>
                 <p>The rift stored that time as <b class="blue">${U.fmt(got)} Time Shards</b>${got < seconds * offlineRate(s) - 1 ? ' (your shard bank is full!)' : ''}.</p>
-                <p class="dim">Spend them on the speed buttons in the sidebar. 2× costs 1 shard per real second, 3× costs 2, and so on.</p>
+                <p class="dim">Spend them on the speed buttons in the sidebar. 2× costs 1 shard per real second, 3× costs 2, and so on.</p>${summary}
                 <div style="text-align:right"><button class="primary" data-act="closeModal">Into the rift</button></div>`);
         }
         return got;
+    }
+
+    // ── "While you were away" summary ────────────────────────────────────────
+    // A hidden browser tab keeps playing (throttled), so when the player comes back after a while,
+    // list what changed. Closed-game time only becomes Time Shards, so there's nothing to list then.
+    const SUMMARY_AFTER = 180;   // real seconds hidden before a summary is worth showing
+    function snapshot(s) {
+        return {
+            time: s.time, gold: s.stats.lifetime.gold || 0, runs: s.stats.runs, wipes: s.stats.wipes, kills: s.stats.kills, bosses: s.stats.bossKills,
+            levels: s.roster.reduce((a, c) => a + S.level(c), 0), realms: Object.keys(s.unlockedRealms).length, items: s.nextItemId, relics: s.relics.length,
+            delve: s.persist.delve?.best || 0, achievements: Object.keys(s.persist.achievements || {}).length, collapses: s.persist.collapses,
+        };
+    }
+    let hiddenSnap = null, hiddenAt = 0, pendingSummary = '';
+    function summaryHtml(a, b) {
+        if (!a || b.collapses !== a.collapses || b.time - a.time < 30) return '';
+        const lines = [];
+        const add = (n, one, many) => { if (n > 0) lines.push(n === 1 ? one : many.replace('#', U.fmt(n))); };
+        add(b.runs - a.runs, '1 run finished', '# runs finished'); add(b.wipes - a.wipes, '1 company defeated', '# defeats');
+        add(Math.floor(b.gold - a.gold), '1 gold earned', '# gold earned'); add(b.kills - a.kills, '1 enemy defeated', '# enemies defeated');
+        add(b.bosses - a.bosses, '1 boss slain', '# bosses slain'); add(b.levels - a.levels, '1 level gained', '# levels gained across the roster');
+        add(b.realms - a.realms, '1 new realm discovered', '# new realms discovered'); add(b.items - a.items, '1 item found', '# items found');
+        add(b.relics - a.relics, '1 relic found', '# relics found'); add(b.delve - a.delve, 'Deep Delve: 1 floor deeper', 'Deep Delve: # floors deeper');
+        add(b.achievements - a.achievements, '1 achievement', '# achievements');
+        if (!lines.length) return '';
+        return `<h3 style="margin-top:12px">While you were away (${U.fmtTime(b.time - a.time)} of game time)</h3><ul class="summary">${lines.map(l => `<li>${l}</li>`).join('')}</ul><p class="dim">The full story is in the event log (L).</p>`;
+    }
+    function takeSummary(s) { const h = pendingSummary || summaryHtml(hiddenSnap, snapshot(s)); pendingSummary = ''; hiddenSnap = null; return h; }
+    function onVisibility() {
+        const s = S.current;
+        if (document.hidden) { hiddenSnap = snapshot(s); hiddenAt = Date.now(); return; }
+        if (!hiddenSnap || Date.now() - hiddenAt < SUMMARY_AFTER * 1000) { hiddenSnap = null; return; }
+        pendingSummary = summaryHtml(hiddenSnap, snapshot(s)); hiddenSnap = null;
+        // If a long gap also turned into Time Shards, the Welcome back window shows this too.
+        setTimeout(() => { if (!pendingSummary) return; const h = pendingSummary; pendingSummary = '';
+            if (document.querySelector('#modal').classList.contains('hidden')) UI.modal(`<h2>Welcome back!</h2>${h}<div style="text-align:right"><button class="primary" data-act="closeModal">Into the rift</button></div>`); }, 1200);
     }
 
     // True when the game may keep running above 1×. With the slowdown setting off, any waiting
@@ -90,7 +127,7 @@ RR.main = (function () {
         // Self-Collapsing Rift (echo upgrade).
         if (now - lastAuto > 1000) { lastAuto = now; if (M.autoCollapseDue(s)) { const gain = M.collapseGain(s); replaceState(M.collapse(s, M.autoKeepIds(s))); UI.toast(`The rift collapses on its own: +${gain} Rift Shards.`, 'gold'); return; } }
         if (now - lastUi > 150) { lastUi = now; UI.refresh(); }
-        if (now - lastSave > 10000) { lastSave = now; S.save(s); }
+        if (now - lastSave > (s.settings.autosave || 10) * 1000) { lastSave = now; S.save(s); }
         if (now - lastMusic > 1000) { lastMusic = now; updateMusic(s); }
     }
 
@@ -101,6 +138,7 @@ RR.main = (function () {
 
     function replaceState(ns) {
         S.current = ns;
+        U.setNotation(ns.settings?.notation);
         S.save(ns);
     }
 
@@ -143,6 +181,7 @@ RR.main = (function () {
             away = (Date.now() - (s.savedAt || Date.now())) / 1000;
         } else s = S.newGame();
         S.current = s;
+        U.setNotation(s.settings.notation);
         RR.gfx.preload();
         UI.init();
         UI.applyAudio();
@@ -158,7 +197,7 @@ RR.main = (function () {
         setInterval(tick, 50);
         requestAnimationFrame(frame);
         window.addEventListener('beforeunload', () => S.save(S.current));
-        document.addEventListener('visibilitychange', () => { if (document.hidden) S.save(S.current); });
+        document.addEventListener('visibilitychange', () => { if (document.hidden) S.save(S.current); onVisibility(); });
     }
 
     return { start, SPEEDS, shardCost, setSpeed, replaceState, devAction, dev, get promptHold() { return promptHold; } };

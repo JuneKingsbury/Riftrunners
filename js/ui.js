@@ -85,19 +85,25 @@ RR.ui = (function () {
         const m = D.tierMods(tier);
         return `Tier ${tier}\nEnemy HP ×${m.hpMult.toFixed(2)} · damage ×${m.dmgMult.toFixed(2)}\nEnemy count ×${m.countMult.toFixed(2)} · elite chance ${pct(m.eliteChance)}\nLoot ×${m.lootMult.toFixed(2)}${m.extraNodes ? ` · +${m.extraNodes} encounters` : ''}\nClear a tier to unlock the next.`;
     }
+    // Mastery milestone perks for one realm: ✔ for reached, the level needed for the rest.
+    function masteryPerksText(s, k) {
+        const lv = s.persist.mastery[k]?.level || 1;
+        return 'Mastery perks in this realm:\n' + D.MASTERY_PERKS.map(m => `${lv >= m.at ? '✔' : 'Lv ' + m.at}  ${m.name}: ${m.desc}`).join('\n');
+    }
     function realmTip(k) {
         const R = D.REALMS[k], s = st();
         const ms = s.persist.mastery[k] || { level: 1 };
         const loot = [...new Set(R.loot.map(l => resName(l.resource)))].join(', ');
         const foes = R.fights ? [...new Set(R.fights.normal.flatMap(f => f.roster.map(e => e.name)))].slice(0, 6).join(', ') : '';
-        return `${R.name}${R.rbName && R.rbName.replace(/^The /, '') !== R.name ? ' (' + R.rbName + ')' : ''}: ${D.CHAINS[R.chain].name} chain, difficulty ${R.difficulty}\n${R.blurb || ''}\n${R.nodes} encounters · foes: ${foes}${R.boss ? `\nBoss: ${R.boss.name} (${R.boss.phases.length} phases)` : ''}\nLoot: ${loot}\nMastery Lv ${ms.level}: +${ms.level - 1}% loot, +${((ms.level - 1) * 0.5).toFixed(1)}% walk speed.\nEach run costs ${M.runCost(R, 1)}+ stamina.`;
+        return `${R.name}${R.rbName && R.rbName.replace(/^The /, '') !== R.name ? ' (' + R.rbName + ')' : ''}: ${D.CHAINS[R.chain].name} chain, difficulty ${R.difficulty}\n${R.blurb || ''}\n${R.nodes} encounters · foes: ${foes}${R.boss ? `\nBoss: ${R.boss.name} (${R.boss.phases.length} phases)` : ''}\nLoot: ${loot}\nMastery Lv ${ms.level}: +${ms.level - 1}% loot, +${((ms.level - 1) * 0.5).toFixed(1)}% walk speed.${(n => n ? `\nNext mastery perk at Lv ${n.at}: ${n.name}.` : '')(M.nextMasteryPerk(s, k))}\nEach run costs ${M.runCost(R, 1)}+ stamina.`;
     }
+    const STAT_HELP = 'HP/MP: health and mana. ATK vs DEF: physical (damage = ATK×2 − DEF). MAT vs MDF: magic. SPD: how often they act. EVA: % to dodge physical attacks.';
     const NODE_TIP = {
         combat: 'Combat: a pack of realm enemies. Kills drop gold and sometimes materials.',
-        elite: 'Elite: a tougher pack led by an affixed leader (Riftbreakers elite affixes). Better item and relic drops.',
+        elite: 'Elite: a tougher pack led by a leader with special affixes. Better item and relic drops.',
         chest: 'Chest: one or two rolls on the realm loot table, plus gold.',
         trap: 'Trap: damages a random adventurer. Rangers can spot and disarm traps.',
-        opportunity: 'Opportunity: a choice you get ~14s to make. Ignored ones take the safe option. Above 1× the game slows to 1× while one waits (toggle under Time Shards).',
+        opportunity: 'Opportunity: a choice you get about 14 seconds to make. Ignored ones take the safe option. Above 1× the game slows to 1× while one waits (toggle under Time Shards).',
         boss: 'Boss: a multi-phase fight with guaranteed bonus loot and a chance at unique gear.',
     };
     function memberTip(c, m) {
@@ -144,6 +150,7 @@ RR.ui = (function () {
             gathering_circle: `Now: −${pct(1 - Math.pow(0.96, lv))} walking time`,
             vault: `Now: +${pct(0.05 * lv)} loot from every source`,
             mana_well: `Now: +${pct(0.08 * lv)} mana regen, +${pct(0.03 * lv)} spell power`,
+            weather_vane: `Now: shift or hold the weather for ${pct(Math.pow(0.9, lv - 1))} of the base cost, holds ${U.fmtTime(D.VANE.holdSeconds + 60 * (lv - 1))}`,
         }[k] || '';
     }
     const TAB_TIP = {
@@ -157,6 +164,7 @@ RR.ui = (function () {
         codex: 'Realm mastery and the bestiary. Both are permanent.',
         stats: 'Achievements, lifetime records and your gold-per-hour history.',
         collapse: 'Reset for permanent Rift Shards and upgrades.',
+        delve: 'The Deep Delve: an endless descent. Spend Delve Marks on upgrades, caches and empowered relics.',
         settings: 'Save, export/import, reset and dev tools.',
     };
 
@@ -166,9 +174,13 @@ RR.ui = (function () {
         const color = { hp: RR.bars.hpColor(frac), mp: RR.bars.MANA, st: RR.bars.STAMINA, xp: RR.bars.XP }[cls] || '#888';
         return RR.bars.html(key || ('tmp' + (barSeq++ % 4000)), 100 * U.clamp(frac, 0, 1), color, width, 0, cls === 'mp' ? 5 : 8);
     }
+    // Toasts vanish after a few seconds, so keep the recent ones for the log's Notices filter (not saved).
+    const notices = [];
     function toast(text, cls = '') {
         const t = document.createElement('div'); t.className = 'toast ' + cls; t.textContent = text;
         $('#toasts').appendChild(t); setTimeout(() => t.remove(), 3800);
+        notices.unshift({ t: st()?.time || 0, text: esc(text), type: 'notice' + (cls ? ' ' + cls : '') });
+        if (notices.length > 100) notices.length = 100;
     }
     function err(msg) { if (typeof msg === 'string') toast(msg, 'bad'); }
     // Collapsible section headers (same ▾/▸ style as the Forge recipe tiers); state lives in settings.folded.
@@ -224,11 +236,12 @@ RR.ui = (function () {
     function collapseTip(s) {
         const b = M.collapseBreakdown(s), best = s.persist.bestCollapseValue || 0;
         const sm = M.shardMult(s);
-        return `Collapse value breakdown\nRealm depth: ${b.depth.toFixed(1)}  (highest tier × realm difficulty ÷ 3)\nRift Pressure bonus: ${b.pressure.toFixed(1)}  (+15% of a realm's depth per pressure level cleared there)\nBosses slain: ${b.bosses}  (${b.bossCount} × 4)\nLifetime gold: ${b.gold.toFixed(1)}  (${U.fmt(b.lifetimeGold)} gold, log scale)${b.mult !== 1 ? `\nValue multiplier: ×${b.mult.toFixed(2)}  (Widening Scar, Unraveled Anchorage)` : ''}\nTotal: ${M.collapseValue(s)} (best ${best})\nYou gain shards only for value above your best.${sm !== 1 ? `\nShard payout ×${sm.toFixed(2)}${s.persist.freefall > 0 ? ` (Freefall: ${s.persist.freefall} collapse${s.persist.freefall > 1 ? 's' : ''} left)` : ''}` : ''}`;
+        return `Collapse value breakdown\nRealm depth: ${b.depth.toFixed(1)}  (highest tier × realm difficulty ÷ 3)\nRift Pressure bonus: ${b.pressure.toFixed(1)}  (+15% of a realm's depth per pressure level cleared there)\nBosses slain: ${b.bosses}  (${b.bossCount} × 4)\nLifetime gold: ${b.gold.toFixed(1)}  (${U.fmt(b.lifetimeGold)} gold, log scale)\nRealm mastery: ${b.mastery.toFixed(1)}  (${b.masteryLevels} mastery levels × 0.25, kept through collapses)${b.delveBest ? `\nDeep Delve: ${b.delve}  (deepest floor ${b.delveBest} × ${D.DELVE.value})` : ''}${b.mult !== 1 ? `\nValue multiplier: ×${b.mult.toFixed(2)}  (Widening Scar, Unraveled Anchorage${s.echoGlints ? `, ${s.echoGlints} Echo Glint${s.echoGlints > 1 ? 's' : ''}` : ''})` : ''}\nTotal: ${M.collapseValue(s)} (best ${best})\nYou gain shards only for value above your best.${sm !== 1 ? `\nShard payout ×${sm.toFixed(2)}${s.persist.freefall > 0 ? ` (Freefall: ${s.persist.freefall} collapse${s.persist.freefall > 1 ? 's' : ''} left)` : ''}` : ''}`;
     }
     function relicTip(k) { const r = C.relics[k]; return `${r.name} (${r.rarity || 'common'} relic)\n${K.relicDesc(k)}`; }
 
     // ── Tabs ─────────────────────────────────────────────────────────────────
+    const TAB_NAME = { expeditions: 'Expeditions', roster: 'Roster', camp: 'Camp', forge: 'Forge', alchemy: 'Alchemy', market: 'Market', projects: 'Projects', codex: 'Codex', stats: 'Stats', collapse: 'Collapse', delve: 'Delve', settings: 'Settings' };
     function tabsVisible(s) {
         const anyProj = Object.keys(s.projects).length > 0;
         return [
@@ -242,6 +255,7 @@ RR.ui = (function () {
             ['codex', 'Codex', s.stats.runs >= 3],
             ['stats', 'Stats', s.stats.runs >= 3],
             ['collapse', 'Collapse', S.proj(s, 'p_collapse_theory') || s.persist.collapses > 0],
+            ['delve', 'Delve', M.delveUnlocked(s)],
             ['settings', 'Settings', true],
         ].filter(t => t[2]);
     }
@@ -314,7 +328,7 @@ RR.ui = (function () {
                 : 'Off: above 1×, Opportunities are answered automatically, the same way an ignored one would be (the safe choice, or the best one with Scrying Pool / Seasoned Instinct).\nClick to turn on.')}>${slow ? '⏸ Slow to 1× for choices' : '⏩ Auto-choose above 1×'}</button>`);
         setHTML($('#mb-stats'), `<span class="gold"${tip(resTip('gold'))}>${icon('gold', 16)} ${U.fmt(s.resources.gold)}</span> <span class="blue"${tip('Time Shards\n' + SHARD_DESC)}>${shardIcon(16)} ${U.fmt(P.timeShards)}</span>${collapseShown(s) ? ` <span class="accent"${tip('Rift Shards\n' + RIFT_DESC)}>${riftIcon(16)} ${U.fmt(P.riftShards)}</span>` : ''}${sp > 1 ? ` <span class="pill">${sp}×</span>` : ''}${s.buffs.length ? ` <span class="gold">✦ ${s.buffs[0].name}</span>` : ''}${s.opportunities.length ? ' <span class="badge-new" style="background:var(--gold)">!</span>' : ''} <button class="small" data-act="mute" style="margin-left:auto">${s.settings.muted ? '🔇' : '🔊'}</button>`);
         const wthr = s.weather && D.WEATHER[s.weather.key];
-        const wHtml = wthr ? `<div class="buff weather"${tip(`Rift Weather: ${wthr.name}\n${wthr.desc}\nChanges in ${U.fmtTime(Math.max(0, s.weather.until - s.time))} of game time.\nNext: ${D.WEATHER[s.weather.next].name}: ${D.WEATHER[s.weather.next].desc}`)}><span>☁ ${wthr.name}</span><span>${U.fmtTime(Math.max(0, s.weather.until - s.time))}</span></div>` : '';
+        const wHtml = wthr ? `<div class="buff weather"${S.bld(s, 'weather_vane') ? ' data-act="vane" style="cursor:pointer"' : ''}${tip(`Rift Weather: ${wthr.name}\n${wthr.desc}\nChanges in ${U.fmtTime(Math.max(0, s.weather.until - s.time))} of game time.\nNext: ${D.WEATHER[s.weather.next].name}: ${D.WEATHER[s.weather.next].desc}${S.bld(s, 'weather_vane') ? '\nClick to use the Weather Vane.' : ''}`)}><span>☁ ${wthr.name}</span><span>${U.fmtTime(Math.max(0, s.weather.until - s.time))}</span></div>` : '';
         setHTML($('#buffs'), wHtml + s.buffs.map(b => `<div class="buff"${tip(`${b.name}\n${({ frenzy: 'All loot and gold from every source is tripled (×3) while active.', haste: 'Parties walk between encounters twice as fast.' })[b.key] || D.CONTRACTS[b.key]?.desc || ''}\nEnds in ${Math.ceil(b.until - s.time)}s of game time.`)}><span>✦ ${b.name}</span><span>${Math.ceil(b.until - s.time)}s</span></div>`).join(''));
         // resources with per-minute rates (sampled)
         const now = s.time;
@@ -330,7 +344,50 @@ RR.ui = (function () {
             html += `<div class="res"${tip(resTip(k))}>${icon(k, 20)}<span>${resName(k)}</span><span class="n">${U.fmt(v)}</span><span class="rate">${r > 0.05 ? '+' + U.fmt(r) + '/m' : ''}</span></div>`;
         }
         setHTML($('#resources'), html);
-        setHTML($('#eventlog'), s.log.slice(0, 40).map(l => `<div class="l ${l.type}">${l.text}</div>`).join(''));
+        const gh = goalsHtml(s);
+        $('#goals').classList.toggle('hidden', !gh);
+        setHTML($('#goals'), gh);
+        setHTML($('#eventlog'), logHead(s, false) + logLines(s, 40, false));
+    }
+
+    // ── Goals card ("Next steps"): shown until the first collapse, or whenever turned on in Settings ──
+    function goalsOn(s) { const g = s.settings.goals; return g === true || (g === undefined && !s.persist.collapses); }
+    function goalsHtml(s) {
+        if (!goalsOn(s) || s.needsClass) return '';
+        const list = M.goals(s);
+        if (!list.length) return '';
+        return `<h3 class="goals-h"><span${tip('Suggested next steps, worked out from where you are now.\nClick one to jump to its tab.\nTurn this card on or off in Settings.')}>Next steps</span><button class="small" data-act="hideGoals"${tip('Hide this card. You can turn it back on in Settings.')}>✕</button></h3>`
+            + list.map(g => `<div class="goal${g.urgent ? ' urgent' : g.ready ? ' ready' : ''}" data-act="tab" data-k="${g.tab}"${tip(`${g.text}\nClick to open the ${TAB_NAME[g.tab] || g.tab} tab.`)}>
+                <div class="gl"><span>${g.urgent ? '!' : g.ready ? '▶' : '›'} ${g.text}</span>${g.progress ? `<span class="gp">${g.progress}</span>` : ''}</div>
+                ${!g.ready && g.frac > 0 ? `<div class="gbar"><i style="width:${Math.round(g.frac * 100)}%"></i></div>` : ''}</div>`).join('');
+    }
+
+    // ── Event log: filter chips, game-time stamps, full view ─────────────────
+    // Notices are recent toasts. "All" leaves them out so routine confirmations don't bury the story.
+    const LOG_FILTERS = { all: 'All', story: 'Story', finds: 'Finds', project: 'Projects', danger: 'Danger', notice: 'Notices' };
+    const LOG_TYPES = { story: ['story'], finds: ['rare', 'glint'], project: ['project'], danger: ['danger'] };
+    function logFilter(s) { return LOG_FILTERS[s.settings.logFilter] ? s.settings.logFilter : 'all'; }
+    function logEntries(s) {
+        const f = logFilter(s);
+        if (f === 'notice') return notices;
+        return f === 'all' ? s.log : s.log.filter(l => LOG_TYPES[f].includes(l.type));
+    }
+    function ago(s, l) { const d = Math.max(0, s.time - (l.t || 0)); return d < 60 ? 'now' : U.fmtTime(Math.floor(d / 60) * 60); }
+    function logHead(s, full) {
+        const f = logFilter(s);
+        return `<div class="loghead">${Object.entries(LOG_FILTERS).map(([k, v]) => `<button class="chip${f === k ? ' on' : ''}" data-act="logFilter" data-k="${k}">${v}</button>`).join('')}
+            ${full ? '' : `<button class="chip" data-act="logModal"${tip('Open the full log (L).')}>⤢</button>`}</div>`;
+    }
+    function logLines(s, n, full) {
+        const list = logEntries(s).slice(0, n);
+        if (!list.length) return `<div class="dim l">Nothing here yet.</div>`;
+        return list.map(l => `<div class="l ${l.type}"${full ? '' : tip(`${ago(s, l)} ago (game time)`)}>${full ? `<span class="lt">${ago(s, l)}</span>` : ''}${l.text}</div>`).join('');
+    }
+    function logModal() {
+        const s = st();
+        modal(`<h2>Event log</h2>${logHead(s, true)}<div class="eventlog full">${logLines(s, 300, true)}</div>
+            <p class="dim">Times are game time since each entry. The log keeps the last 300 entries of this run, and Notices keeps the last 100 pop-ups.</p>
+            <div style="text-align:right"><button data-act="closeModal">Close</button></div>`, logModal);
     }
 
     // ── Expeditions ──────────────────────────────────────────────────────────
@@ -371,7 +428,7 @@ RR.ui = (function () {
             cv.addEventListener('click', ev => {
                 const r = cv.getBoundingClientRect();
                 const cx = (ev.clientX - r.left) * (cv.width / r.width), cy = (ev.clientY - r.top) * (cv.height / r.height);
-                if (lane.hitGlint(cx, cy)) { const m = M.act.clickGlint(st()); if (m) { toast('✦ ' + m, 'gold'); RR.sound?.play('coins', { semitones: 5 }); RR.sound?.play('glint', { semitones: 7 }); } }
+                if (lane.hitGlint(cx, cy)) grabGlint();
             });
             lanes[p.id] = { root, lane, sig: {} };
         }
@@ -413,7 +470,7 @@ RR.ui = (function () {
             const chk = M.canStart(s, p);
             if (p.status === 'run') {
                 const run = p.run;
-                status = { walk: 'Exploring…', combat: 'In combat!', event: 'Searching…', pause: 'Catching breath…', opportunity: 'Awaiting your call!', return: 'Returning…' }[run.phase];
+                status = (run.delve ? `<span class="accent">Floor ${run.delve.floor}</span> · ` : '') + { walk: 'Exploring…', combat: 'In combat!', event: 'Searching…', pause: 'Catching breath…', opportunity: 'Awaiting your call!', return: 'Returning…' }[run.phase];
                 status += ` <span class="gold">${U.fmt(run.gold)}g</span>`;
             } else if (p.status === 'defeated') status = `<span class="bad">Defeated: party is recovering</span>${isFinite(p.resumeAt) ? ` (medics in ${Math.ceil(p.resumeAt - s.time)}s)` : ''}`;
             else if (!p.running) status = '<span class="warn">Stopped</span>';
@@ -421,7 +478,7 @@ RR.ui = (function () {
                 const need = Math.max(...chk.tired.map(c => (chk.cost - c.stamina) / (0.45 * S.mods(s).stamina * (c.work === 'rest' ? 2 : 1))));
                 status = `Resting: needs ${chk.cost} stamina (~${U.fmtTime(need)})`;
             } else if (chk.reason === 'busy') status = `<span class="warn">Waiting for ${chk.busy.map(c => c.name).join(', ')} to return from another run</span>`;
-            else if (!p.realm) status = 'Choose a realm';
+            else if (!p.realm && p.mode !== 'delve') status = 'Choose a realm';
             else if (!p.members.length) status = 'No adventurers assigned';
             r.querySelector('.status').innerHTML = status;
             r.querySelector('.status').dataset.tip = p.status === 'run' ? `Gold carried this run. Banked when the party returns.\nIf the party is defeated, only half is kept.`
@@ -437,13 +494,16 @@ RR.ui = (function () {
                 r.querySelector('.lane-stats').innerHTML = `Win <b>${p.history.length ? Math.round(100 * wins / p.history.length) : '–'}%</b> · <b>${U.fmt(gph)}</b> g/h · Runs <b>${p.stats.runs}</b>`;
             }
             // buttons
-            const btnSig = `${JSON.stringify(p.beasts || {})}|${JSON.stringify(s.persist.beasts)}|${p.status}|${p.running}|${p.autoAdvance}|${S.proj(s, 'p_forward_march')}|${p.relics.join()}|${p.pressure}|${s.pressureUnlocked}|${s.relics.length}`;
+            const btnSig = `${JSON.stringify(p.mutators || {})}|${p.mode}|${M.delveUnlocked(s)}|${JSON.stringify(p.beasts || {})}|${JSON.stringify(s.persist.beasts)}|${p.status}|${p.running}|${p.autoAdvance}|${S.proj(s, 'p_forward_march')}|${p.relics.join()}|${p.pressure}|${s.pressureUnlocked}|${s.relics.length}`;
             if (L.sig.btn !== btnSig) {
                 L.sig.btn = btnSig;
                 let b = `<button class="small" data-act="editParty" data-p="${p.id}">Party</button> `;
                 if (M.beastsUnlocked(s)) { const bp = M.beastOf(s, p, 'pack'), bw = M.beastOf(s, p, 'war'); b += `<button class="small" data-act="beasts" data-p="${p.id}"${tip(`Beasts\nPack: ${bp ? bp.def.name + ' Lv ' + bp.level : 'none'}\nWar: ${bw ? bw.def.name + ' Lv ' + bw.level : 'none'}\nClick to assign.`)}>Beasts ${(bp ? 1 : 0) + (bw ? 1 : 0)}/2</button> `; }
-                b += `<button class="small" data-act="forecast" data-p="${p.id}"${tip('Forecast: simulate ~40 silent runs per tier with this company as it is now, to see its win chance and gold per hour before you switch.')}>📊</button> `;
-                b += `<button class="small" data-act="relics" data-p="${p.id}"${tip(`Relics: ${p.relics.map(k => C.relics[k].name).join(', ') || 'none'}${s.pressureUnlocked ? `\nRift Pressure: ${D.PRESSURE[p.pressure || 0].name}` : ''}\nClick to manage.`)}>✦ ${p.relics.length}/${S.relicSlots(s)}${p.pressure ? ' · P' + ['', 'I', 'II', 'III', 'IV', 'V', 'VI'][p.pressure] : ''}</button> `;
+                if (M.delveUnlocked(s)) b += `<button class="small ${p.mode === 'delve' ? 'on' : ''}" data-act="delveMode" data-p="${p.id}"${tip(p.mode === 'delve'
+                    ? `Delving: this company dives the Deep Delve instead of its realm, floor after floor, until it's driven back. Loot is always kept in full.\nClick to go back to ${p.realm ? D.REALMS[p.realm].name : 'its realm'} after this dive.`
+                    : 'Deep Delve: send this company down an endless descent instead of its realm loop. One company at a time.\nEach new deepest floor pays Delve Marks (see the Delve tab).')}>${markIcon(14)} Delve</button> `;
+                if (p.mode !== 'delve') b += `<button class="small" data-act="forecast" data-p="${p.id}"${tip('Forecast: simulate ~40 silent runs per tier with this company as it is now, to see its win chance and gold per hour before you switch.')}>📊 Forecast</button> `;
+                b += `<button class="small" data-act="relics" data-p="${p.id}"${tip(`Relics: ${p.relics.map(k => C.relics[k].name).join(', ') || 'none'}${s.pressureUnlocked ? `\nRift Pressure: ${D.PRESSURE[p.pressure || 0].name}` : ''}\nClick to manage.`)}>✦ Relics ${p.relics.length}/${S.relicSlots(s)}${p.pressure ? ' · P' + ['', 'I', 'II', 'III', 'IV', 'V', 'VI'][p.pressure] : ''}${Object.keys(D.MUTATORS).filter(k => p.mutators?.[k]).map(k => ' · ' + D.MUTATORS[k].name).join('')}</button> `;
                 if (S.proj(s, 'p_forward_march')) b += `<button class="small ${p.autoAdvance ? 'on' : ''}" data-act="autoAdv" data-p="${p.id}" data-tip="Advance a tier after 5 straight wins, fall back on defeat">Auto-tier</button> `;
                 if (p.status === 'defeated') b += `<button class="small good" data-act="resume" data-p="${p.id}">Resume</button> <button class="small" data-act="resumeLow" data-p="${p.id}">Resume −1 tier</button>`;
                 else if (p.status === 'run') b += `<button class="small bad" data-act="retreat" data-p="${p.id}" data-tip="Abort the run, keep half the loot">Retreat</button>`;
@@ -458,7 +518,7 @@ RR.ui = (function () {
                 if (L.sig.nm !== nmSig) {
                     L.sig.nm = nmSig;
                     nm.innerHTML = run.nodes.map((n, i) => `<span class="n ${i < run.nodeIdx ? 'done' : i === run.nodeIdx ? 'cur' : ''}" ${tip(NODE_TIP[n.type])}>${NODE_ICON[n.type]}</span>`).join('')
-                        + `<span class="prog">${D.REALMS[run.realm].name} · Tier ${run.tier}${run.elixir ? ' · <span class="rare">Loot Elixir</span>' : ''}</span>`;
+                        + `<span class="prog">${run.delve ? `${markIcon(12)} Deep Delve · floor ${run.delve.floor} (deepest ${s.persist.delve.best}) · ${D.REALMS[run.realm].name}` : `${D.REALMS[run.realm].name} · Tier ${run.tier}`}${run.elixir ? ' · <span class="rare">Loot Elixir</span>' : ''}</span>`;
                 }
             } else if (L.sig.nm !== 'none') { L.sig.nm = 'none'; nm.innerHTML = `<span class="prog">${p.realm ? D.REALMS[p.realm].name + ' · Tier ' + p.tier : 'No realm selected'}</span>`; }
             // members
@@ -507,6 +567,7 @@ RR.ui = (function () {
                     const chk = c => c.effect.check && p.run ? ` (${Math.round(100 * M.checkChance(s, p.run, c.effect.check.tag))}%)` : '';
                     oh.innerHTML = `<div class="opp-card ${def.kind || ''}"><div class="t">${{ puzzle: '✧', npc: '☺', trap: '⚠' }[def.kind] || '?'} ${def.title}${def.kind ? ` <span class="pill">${def.kind === 'npc' ? 'encounter' : def.kind}</span>` : ''}</div><div class="txt">${def.text}</div>
                         <div class="choices">${def.choices.map((c, i) => `<button data-act="opp" data-o="${opp.id}" data-i="${i}" class="${i === def.best ? 'primary' : ''}">${c.label}${i === autoIdx ? ' <span class="dim">(auto)</span>' : ''}<small>${c.hint}${chk(c)}</small></button>`).join('')}</div>
+                        <div class="always dim">Always answer <i>${def.title}</i> with: ${def.choices.map((c, i) => `<button class="chip" data-act="oppAlways" data-o="${opp.id}" data-i="${i}"${tip(`Answer "${c.label}" now, and every future ${def.title} the same way without stopping.\nClear standing answers in Settings.`)}>${c.label}</button>`).join(' ')}</div>
                         <div class="timer"><i></i></div></div>`;
                 }
                 oh.querySelector('.timer i').style.width = (100 * opp.remaining / opp.total) + '%';
@@ -557,9 +618,19 @@ RR.ui = (function () {
         }).join('');
         modal(`<h2>${p.name}: party (${p.members.length}/${S.partyCap(s)})</h2>
             <p class="dim">Change members any time. ${p.status === 'run' ? '<span class="warn">This company is mid-run: changes apply from its next run.</span>' : 'Changes apply from the next run.'} Someone still out with another company joins once that run returns.</p>
-            <table class="t">${rows}</table><div style="margin-top:10px;text-align:right"><button data-act="closeModal">Done</button></div>`, () => partyModal(pid));
+            <table class="t">${rows}</table>${suppliesHtml(s, p)}<div style="margin-top:10px;text-align:right"><button data-act="closeModal">Done</button></div>`, () => partyModal(pid));
     }
 
+    // Per-company potion thresholds and auto-retreat (party modal).
+    function suppliesHtml(s, p) {
+        const sel = (key, vals, cur, fmt) => `<select data-change="supply" data-p="${p.id}" data-k="${key}">${vals.map(v => `<option value="${v}" ${Math.abs(v - cur) < 1e-6 ? 'selected' : ''}>${fmt(v)}</option>`).join('')}</select>`;
+        const pc = v => Math.round(v * 100) + '%';
+        const sp = M.supplies(p);
+        return `<h3 style="margin-top:12px">Supplies &amp; retreat</h3><div class="row-flex">
+            <label class="statline"${tip('A member drinks a Health Potion when their HP drops below this. Each heals 50%.')}>Health Potion below ${sel('hp', [0.25, 0.35, 0.5, 0.65], sp.hp, pc)} HP</label>
+            <label class="statline"${tip('A member drinks a Mana Potion when their MP drops below this. Each restores 50%.')}>Mana Potion below ${sel('mp', [0.1, 0.2, 0.35, 0.5], sp.mp, pc)} MP</label>
+            <label class="statline"${tip('After any fight, if the whole company is below this share of its total HP, it leaves the realm with all the loot it carries (no clear, no mastery).\nA defeat only keeps half, so this trades the rest of the run for safety.\nNot used in the Deep Delve, where falling costs nothing.')}>Retreat below ${sel('retreat', [0, 0.15, 0.25, 0.4, 0.55], sp.retreat, v => v ? pc(v) + ' HP' : 'never')}</label></div>`;
+    }
     // Forecast modal: silent sims for a range of tiers in a chosen realm.
     function forecastModal(pid, realm) {
         const s = st(), p = s.parties.find(q => q.id === pid); if (!p) return;
@@ -659,6 +730,24 @@ RR.ui = (function () {
         const st = c.stats;
         return `${K.className(job)}${c.role ? ' — ' + c.role : ''}\n${K.classDesc(job)}\nHP ${st.maxHp} · MP ${st.maxMp} · ATK ${st.atk} · DEF ${st.def} · MAT ${st.mat} · MDF ${st.mdf} · SPD ${st.spd} · EVA ${st.eva}${c.promotions ? `\nPromotes at Lv ${K.PROMOTION_LEVEL} into ${c.promotions.map(K.className).join(' or ')}.` : ''}`;
     }
+    // Bonds with anyone on the roster: named tiers first, then the closest to forming.
+    function bondsLine(s, c) {
+        const list = M.bondsOf(s, c.id, s.roster.map(x => x.id)).sort((a, b) => b.runs - a.runs).slice(0, 4);
+        if (!list.length) return '';
+        const next = b => D.BONDS.find(x => x.at > b.runs);
+        const help = `Bonds grow with every run two adventurers finish together (and every 2 Delve floors).\n${D.BONDS.map(x => `${x.name} at ${x.at} runs: +${Math.round(x.bonus * 100)}% damage and max HP while both are in the same company`).join('\n')}\nUp to +${Math.round(D.BOND_CAP * 100)}% in total. Bonds last through a collapse only if both are kept.`;
+        return `<div class="statline"${tip(help)}>Bonds: ${list.map(b => { const o = M.charById(s, b.id), n = next(b); return `${o.name} <span class="${b.tier ? 'accent' : 'dim'}">${b.tier ? b.tier.name : `${b.runs}/${n.at}`}</span>`; }).join(' · ')}</div>`;
+    }
+    // Build picker: one dropdown per class the adventurer has (base class, and the promoted one).
+    function buildPicker(s, c) {
+        const cost = D.respecCost(S.level(c)), price = cost.gold ? `${U.fmt(cost.gold)} gold` : 'free';
+        const rows = K.jobs(c).filter(j => K.builds(j).length > 1).map(j => {
+            const cur = K.buildOf(c, j);
+            const help = `${K.className(j)} build: ${cur.name}\n${cur.desc}\n\nOther option${K.builds(j).length > 2 ? 's' : ''}:\n${K.builds(j).filter(b => b !== cur).map(b => `${b.name}: ${b.desc}`).join('\n')}\n\nChanging build refunds every skill point and spends them again along the new plan.\nCost now: ${price} (free below Lv ${D.RESPEC_FREE_LEVEL}).${M.isAway(s, c) ? '\nOn a run now: the new skills apply from the next run.' : ''}`;
+            return `<label class="statline"${tip(help)}>${K.jobs(c).length > 1 ? K.className(j) + ' build' : 'Build'} <select data-change="build" data-c="${c.id}" data-k="${j}">${K.builds(j).map(b => `<option value="${b.key}" ${b === cur ? 'selected' : ''}>${b.name}</option>`).join('')}</select></label>`;
+        });
+        return rows.length ? `<div class="row-flex" style="margin-top:4px">${rows.join('')}<span class="dim" style="font-size:11px">change: ${price}</span></div>` : '';
+    }
     function renderRoster() {
         const s = st();
         const cost = M.act.buildingCost ? Object.assign({}, S.recruitCost(s)) : S.recruitCost(s);
@@ -676,10 +765,11 @@ RR.ui = (function () {
             html += `<div class="card"><div class="char">${charPortrait(c, 64).replace('class="portrait', 'class="portrait big')}<div>
                 <div class="head" style="margin:0"><span class="nm">${c.name}</span>${c.trait ? `<span class="pill accent"${tip(`${D.TRAITS[c.trait].name}: ${D.TRAITS[c.trait].desc}`)}>${D.TRAITS[c.trait].name}</span>` : ''}<span class="dim"${tip(`${U.titleCase(c.race)}: ${S.RACES[c.race].bonusText}\n\n${classTip(c.job)}`)}>${U.titleCase(c.race)} ${path}</span><span class="lv">Lv ${L}</span></div>
                 <div${tip(`Combat XP: ${U.fmt(c.xp - U.xpForLevel(L))} / ${U.fmt(U.xpForLevel(L + 1) - U.xpForLevel(L))} to Lv ${L + 1}.\nEvery 2 levels grants a skill point, spent automatically.`)}>${bar('xp', xpFrac, 'xp:' + c.id, 150)}</div>
-                <div class="statline"${tip('HP/MP: health and mana. ATK vs DEF: physical (damage = ATK×2 − DEF). MAT vs MDF: magic. SPD: how often they act. EVA: % to dodge physical attacks.')}>HP <b>${stt.maxHp}</b> · MP <b>${stt.maxMp}</b> · ATK <b>${Math.round(stt.atk)}</b> · DEF <b>${Math.round(stt.def)}</b> · MAT <b>${Math.round(stt.mat)}</b> · MDF <b>${Math.round(stt.mdf)}</b> · SPD <b>${stt.spd}</b> · EVA <b>${stt.eva}</b></div>
+                <div class="statline"${tip(STAT_HELP)}>HP <b>${stt.maxHp}</b> · MP <b>${stt.maxMp}</b> · ATK <b>${Math.round(stt.atk)}</b> · DEF <b>${Math.round(stt.def)}</b> · MAT <b>${Math.round(stt.mat)}</b> · MDF <b>${Math.round(stt.mdf)}</b> · SPD <b>${stt.spd}</b> · EVA <b>${stt.eva}</b></div>
                 <div class="statline">Skills: <b>${K.actions(c).map(a => `<span${tip(abilityTip(a, c))} class="hovertip">${K.ability(a).name}</span>`).join(', ') || '—'}</b></div>
                 <div class="statline">Reaction <b>${lo.reaction ? `<span${tip(abilityTip(lo.reaction, c))} class="hovertip">${K.ability(lo.reaction).name}</span>` : '—'}</b> · Support <b>${lo.support ? `<span${tip(abilityTip(lo.support, c))} class="hovertip">${K.ability(lo.support).name}</span>` : '—'}</b> · Movement <b>${lo.movement ? `<span${tip(abilityTip(lo.movement, c))} class="hovertip">${K.ability(lo.movement).name}</span>` : '—'}</b></div>
-                <div class="row-flex" style="margin-top:4px"><button class="small" data-act="skills" data-c="${c.id}"${tip('See what this adventurer has learned and what comes next. Skill points are spent automatically.')}>Skills</button>${S.proj(s, 'p_battle_plans') ? `<button class="small ${c.tactics?.length ? 'on' : ''}" data-act="tactics" data-c="${c.id}"${tip(c.tactics?.length ? 'Tactics:\n' + c.tactics.map((r, i) => `${i + 1}. If ${RR.combat.TACTIC_WHEN[r.when]?.name.toLowerCase()} → ${tacticDoName(r.do)}`).join('\n') : 'No tactics set: this adventurer uses its own judgement.')}>Tactics${c.tactics?.length ? ` (${c.tactics.length})` : ''}</button>` : ''}
+                ${buildPicker(s, c)}${bondsLine(s, c)}
+                <div class="row-flex" style="margin-top:4px"><button class="small" data-act="skills" data-c="${c.id}"${tip('See what this adventurer has learned and what comes next. Skill points are spent automatically along the chosen build.')}>Skills</button>${S.proj(s, 'p_battle_plans') ? `<button class="small ${c.tactics?.length ? 'on' : ''}" data-act="tactics" data-c="${c.id}"${tip(c.tactics?.length ? 'Tactics:\n' + c.tactics.map((r, i) => `${i + 1}. If ${RR.combat.TACTIC_WHEN[r.when]?.name.toLowerCase()} → ${tacticDoName(r.do)}`).join('\n') : 'No tactics set: this adventurer uses its own judgement.')}>Tactics${c.tactics?.length ? ` (${c.tactics.length})` : ''}</button>` : ''}
                     ${K.canPromote(c) ? K.cls(c.job).promotions.map(j => `<button class="small alert" data-act="promote" data-c="${c.id}" data-k="${j}"${tip(classTip(j))}>⬆ ${K.className(j)}</button>`).join('') : (!c.origin ? `<span class="dim" style="font-size:11px">Promotes at Lv ${K.PROMOTION_LEVEL}</span>` : '')}</div>
                 <div class="gear">${S.SLOTS.map(sl => { const it = c.gear[sl] != null ? s.items[c.gear[sl]] : null; return `<div class="slot" data-act="gearSlot" data-c="${c.id}" data-k="${sl}" style="cursor:pointer;${it ? `border-color:${rarityColor(it.key)}` : ''}"${tip(it ? itemTip(it) + '\n\nClick to change.' : `${SLOT_LABEL[sl]}: empty. Click to equip.`)}>${it ? itemIcon(it.key) : `<span class="dim" style="font-size:9px">${SLOT_LABEL[sl].slice(0, 4)}</span>`}</div>`; }).join('')}
                     ${S.stash(s).some(i => K.canEquip(c, i.key)) ? `<button class="small" data-act="equipBest" data-c="${c.id}"${tip('Equip the best items from the stash for each slot.' + (away ? '\nThis adventurer is on a run: new gear applies from the next run.' : ''))}>Best</button>` : ''}</div>
@@ -752,6 +842,16 @@ RR.ui = (function () {
         return h;
     }
     // Gear picker modal for one slot.
+    // Stat changes from swapping `from` (or nothing) for `to`, e.g. "ATK +3 · DEF −2". short: at most 3.
+    function statDelta(from, to, short = false) {
+        const a = from ? K.itemStats(from) : {}, b = K.itemStats(to), out = [];
+        for (const k of Object.keys(STAT_LABEL)) {
+            const v = Math.round(((b[k] || 0) - (a[k] || 0)) * 10) / 10;
+            if (v) out.push({ k, v, txt: STAT_LABEL[k].startsWith('%') ? `${v > 0 ? '+' : '−'}${Math.abs(v)}${STAT_LABEL[k]}` : `${STAT_LABEL[k]} ${v > 0 ? '+' : '−'}${Math.abs(v)}` });
+        }
+        if (short) out.sort((x, y) => Math.abs(y.v) - Math.abs(x.v));
+        return (short ? out.slice(0, 3) : out).map(x => x.txt).join(' · ');
+    }
     function gearModal(cid, slot) {
         const s = st(), c = M.charById(s, cid); if (!c) return;
         const cur = c.gear[slot] != null ? s.items[c.gear[slot]] : null;
@@ -764,26 +864,36 @@ RR.ui = (function () {
             const owner = S.ownerOf(s, it.uid);
             const d = K.itemScore(c, it) - curScore;
             html += `<tr><td>${itemIcon(it.key)}</td><td style="color:${rarityColor(it.key)}"${tip(itemTip(it))}>${itemName(it)}</td><td style="font-size:11px">${statsText(K.itemStats(it))}</td>
-                <td class="${d > 0 ? 'good' : 'bad'}">${d > 0 ? '▲' : '▼'}</td><td class="dim">${owner ? owner.name : ''}</td><td><button class="small good" data-act="equipItem" data-c="${c.id}" data-k="${it.uid}">${owner ? 'Take' : 'Equip'}</button></td></tr>`;
+                <td class="${d > 0 ? 'good' : 'bad'}"${tip(`Compared with ${cur ? itemName(cur) : 'an empty slot'}:\n${statDelta(cur, it) || 'no stat change'}`)}>${d > 0 ? '▲' : '▼'} <span style="font-size:11px">${statDelta(cur, it, true)}</span></td><td class="dim">${owner ? owner.name : ''}</td><td><button class="small good" data-act="equipItem" data-c="${c.id}" data-k="${it.uid}">${owner ? 'Take' : 'Equip'}</button></td></tr>`;
         }
         if (!opts.length) html += `<tr><td class="dim">No other items fit this slot. Craft some at the Forge, or find them on expeditions.</td></tr>`;
         modal(html + `</table><div style="margin-top:10px;text-align:right"><button data-act="closeModal">Done</button></div>`, () => gearModal(cid, slot));
     }
 
     // Relics & Rift Pressure for a company.
+    // Set membership and empower level under a relic's description.
+    function relicExtras(s, k) {
+        const set = D.RELIC_SET_OF[k], lv = M.relicLv(s, k);
+        return `<div class="dim" style="margin-top:3px">${set ? `Set: <span class="accent">${D.RELIC_SETS[set].name}</span>` : ''}${lv ? ` · <span class="gold">Empowered ${'★'.repeat(lv)}</span> (bonuses +${Math.round(lv * D.RELIC_EMPOWER.step * 100)}%)` : ''}</div>`;
+    }
     function relicModal(pid) {
         const s = st(), p = s.parties.find(q => q.id === pid);
         const slots = S.relicSlots(s);
-        let html = `<h2>${p.name}: relics <span class="dim">${p.relics.length}/${slots}</span></h2><p class="dim">Relics are party-wide modifiers from Riftbreakers. They drop from bosses, elites and (rarely) chests. Each relic can be carried by one company at a time.</p>${p.status === 'run' ? `<p class="bad">${p.name} is on an expedition. Relics can be changed between runs.</p>` : ''}<div class="grid">`;
+        let html = `<h2>${p.name}: relics <span class="dim">${p.relics.length}/${slots}</span></h2><p class="dim">Relics are party-wide modifiers. They drop from bosses, elites and (rarely) chests. Each relic can be carried by one company at a time.</p>${p.status === 'run' ? `<p class="bad">${p.name} is on an expedition. Relics can be changed between runs.</p>` : ''}<div class="grid">`;
         for (const k of s.relics) {
             const r = C.relics[k], on = p.relics.includes(k), other = s.parties.find(q => q !== p && q.relics.includes(k));
-            html += `<div class="card" style="${on ? 'border-color:var(--accent)' : ''}"><div class="head"><span class="nm" style="color:${{ common: '#d8d0c0', uncommon: '#6fd36a', rare: '#6aa8ff' }[r.rarity || 'common']}">${r.name}</span><span class="lv pill">${r.rarity || 'common'}</span></div><div class="desc">${K.relicDesc(k)}</div>
+            html += `<div class="card" style="${on ? 'border-color:var(--accent)' : ''}"><div class="head"><span class="nm" style="color:${{ common: '#d8d0c0', uncommon: '#6fd36a', rare: '#6aa8ff' }[r.rarity || 'common']}">${r.name}</span><span class="lv pill">${r.rarity || 'common'}</span></div><div class="desc">${K.relicDesc(k)}${relicExtras(s, k)}</div>
                 ${on ? `<button class="small" data-act="unrelic" data-p="${pid}" data-k="${k}">Remove</button>` : `<button class="small good" data-act="relic" data-p="${pid}" data-k="${k}" ${p.relics.length >= slots || p.status === 'run' ? 'disabled' : ''}>${other ? 'Take from ' + other.name : 'Carry'}</button>`}</div>`;
         }
         if (!s.relics.length) html += `<div class="dim">No relics yet.</div>`;
         html += `</div>`;
+        const sets = M.relicSets(p);
+        html += `<p class="dim" style="margin-top:8px">Relic sets: carry 2 relics of one set for its bonus, 3 for more.${sets.length ? ` <span class="good">Active: ${sets.map(x => `${D.RELIC_SETS[x.key].name} ${x.n} (${[2, 3].filter(n => x.n >= n).map(n => D.RELIC_SETS[x.key].desc[n]).join('; ')})`).join(', ')}.</span>` : ''}</p>`;
+        if (s.pressureUnlocked >= D.MUTATOR_UNLOCK) {
+            html += `<h3 style="margin-top:14px">Mutators</h3><p class="dim">Optional twists for this company, on top of Rift Pressure. They take effect from the next run.</p><div class="row-flex">${Object.entries(D.MUTATORS).map(([k, m]) => `<button class="small ${p.mutators?.[k] ? 'on' : ''}" data-act="mutator" data-p="${pid}" data-k="${k}"${tip(`${m.name}\n${m.desc}`)}>${m.name}${p.mutators?.[k] ? ': on' : ''}</button>`).join('')}</div>`;
+        }
         if (s.pressureUnlocked > 0) {
-            html += `<h3 style="margin-top:14px">Rift Pressure</h3><p class="dim">Riftbreakers' Rift Tiers: each level keeps the ones below it and adds a twist, for more loot, mastery and XP. Beating a boss at your highest pressure opens the next.</p><div class="row-flex">`;
+            html += `<h3 style="margin-top:14px">Rift Pressure</h3><p class="dim">Each level keeps the ones below it and adds a twist, for more loot, mastery and XP. Beating a boss at your highest pressure opens the next.</p><div class="row-flex">`;
             D.PRESSURE.forEach((pr, i) => { if (i > s.pressureUnlocked) return; html += `<button class="small ${p.pressure === i ? 'on' : ''}" data-act="pressure" data-p="${pid}" data-k="${i}"${tip(`${pr.name}\n${pr.desc}${i ? `\nRewards +${Math.round(pr.bonus * 100)}% loot & mastery, +${Math.round(pr.bonus * 50)}% XP.` : ''}`)}>${i ? pr.name.split(':')[0] : 'None'}</button>`; });
             html += `</div>`;
         }
@@ -814,13 +924,9 @@ RR.ui = (function () {
         html += `<div class="section">${foldHead('buildings', 'Buildings')}<div class="grid">`;
         for (const k in D.BUILDINGS) {
             const b = D.BUILDINGS[k];
-            if (b.unlock && !S.proj(s, b.unlock)) continue;
+            if (!M.buildingRevealed(s, k)) continue;
             const lv = S.bld(s, k);
-            if (!lv && b.reveal && !s.seenBuildings[k]) {
-                const ok = Object.entries(b.reveal).every(([r, v]) => (s.stats.lifetime[r] || 0) >= v);
-                if (!ok) continue;
-                s.seenBuildings[k] = true;
-            }
+            if (!lv && b.reveal) s.seenBuildings[k] = true;   // once seen, it stays listed
             const cost = M.act.buildingCost(s, k);
             html += `<div class="card"${tip(buildingNow(k, lv))}><div class="head"><img class="px" src="assets/${b.sprite}"><span class="nm">${b.name}</span><span class="lv">${lv ? 'Lv ' + lv : ''}</span></div>
                 <div class="desc">${lv ? b.desc : `${b.first ? `<span class="good">${b.first}</span><br>` : ''}Each level: ${b.desc}`}</div>${costHtml(cost)}
@@ -836,13 +942,23 @@ RR.ui = (function () {
         const s = st();
         const smith = M.bestSmith(s);
         let html = `<h2>Forge <span class="dim">Lv ${S.bld(s, 'forge')} · best smith Lv ${smith}</span></h2>
-            <p class="dim">Riftbreakers' items. Craft commons and uncommons here; rares and legendaries only drop on expeditions. Enchanting raises an item's stats by +15% per level (up to +${D.MAX_ENCHANT}). Salvage returns some materials. A green ▲ means the item would be an upgrade for someone.${M.discount(s) ? ` <span class="good">Relic discount: ${Math.round(M.discount(s) * 100)}% off gold costs.</span>` : ''}</p>`;
+            <p class="dim">Craft commons and uncommons here; rares and legendaries only drop on expeditions. Enchanting raises an item's stats by +15% per level (up to +${D.MAX_ENCHANT}). Salvage returns some materials. A green ▲ means the item would be an upgrade for someone.${M.discount(s) ? ` <span class="good">Relic discount: ${Math.round(M.discount(s) * 100)}% off gold costs.</span>` : ''}</p>`;
         // stash
-        const all = Object.values(s.items).sort((a, b) => (C.items[b.key].rarity ? 1 : 0) - (C.items[a.key].rarity ? 1 : 0) || C.items[a.key].slot.localeCompare(C.items[b.key].slot));
+        // Sort order, saved in settings.forgeSort: slot (default), rarity, power or newest.
+        const RANK = { common: 0, uncommon: 1, rare: 2, legendary: 3 }, sortBy = s.settings.forgeSort || 'slot';
+        const rk = i => RANK[C.items[i.key].rarity || 'common'], pw = i => D.itemPower(K.itemStats(i));
+        const SORTS = {
+            slot: (a, b) => C.items[a.key].slot.localeCompare(C.items[b.key].slot) || rk(b) - rk(a),
+            rarity: (a, b) => rk(b) - rk(a) || pw(b) - pw(a),
+            power: (a, b) => pw(b) - pw(a),
+            newest: (a, b) => b.uid - a.uid,
+        };
+        const all = Object.values(s.items).sort(SORTS[sortBy] || SORTS.slot);
         const stash = all.filter(i => !S.ownerOf(s, i.uid));
         const upFor = it => s.roster.filter(c => K.canEquip(c, it.key) && K.itemScore(c, it) > K.itemScore(c, c.gear[C.items[it.key].slot] != null ? s.items[c.gear[C.items[it.key].slot]] : null) + 0.01);
         html += `<div class="section"><div class="row-flex"><h3 style="margin:0">Items</h3>
             ${['all', 'stash', 'equipped'].map(f => `<button class="small ${forgeFilter === f ? 'on' : ''}" data-act="forgeFilter" data-k="${f}">${U.titleCase(f)}</button>`).join('')}
+            <label class="statline"${tip('Power adds up an item\'s stats, including enchanting and affixes.')}>Sort <select data-change="forgeSort">${['slot', 'rarity', 'power', 'newest'].map(k => `<option value="${k}" ${sortBy === k ? 'selected' : ''}>${U.titleCase(k)}</option>`).join('')}</select></label>
             ${stash.length ? '<button class="small" data-act="equipAll">Equip best (all)</button>' : ''}
             ${stash.some(i => !upFor(i).length && !C.items[i.key].rarity) ? `<button class="small bad" data-act="salvageJunk"${tip('Salvage every unequipped common item that is not an upgrade for anyone.')}>Salvage junk</button>` : ''}</div>
             <table class="t" style="margin-top:6px">`;
@@ -902,11 +1018,33 @@ RR.ui = (function () {
     }
 
     // ── Market ───────────────────────────────────────────────────────────────
+    // Bounty Board (project): three rotating goals, rewards, a reroll, and the Seal shop.
+    let sealSlot = 'weapon';
+    function bountyHtml(s) {
+        if (!S.proj(s, 'p_bounty_board')) return '';
+        const B = s.bounties || { list: [], refreshAt: s.time }, rr = M.bountyRerollCost(s);
+        let h = `<div class="section"><div class="row-flex"><h3 style="margin:0">Bounty Board</h3><span class="dim">New bounties in ${U.fmtTime(Math.max(0, B.refreshAt - s.time))}</span>
+            <button class="small" data-act="rerollBounties" ${M.canAfford(s, rr) ? '' : 'disabled'}${tip(`Post a fresh set of bounties now for ${U.fmt(rr.gold)} gold (about ${D.BOUNTY.rerollIncomeMin} minutes of income).`)}>🎲 New bounties (${U.fmt(rr.gold)})</button>
+            <span class="pill"${tip('Bounty Seals: spend them below. They reset with a collapse.')}>Seals: <b>${s.seals || 0}</b></span></div>
+            <p class="dim">Rewards are paid the moment a bounty is done. Gold rewards track your current income.</p><div class="grid">`;
+        if (!B.list.length) h += `<div class="dim">Clear a realm to get bounties.</div>`;
+        for (const b of B.list) h += `<div class="card" style="${b.done ? 'border-color:var(--good)' : ''}"><div class="head"><span class="nm ${b.done ? 'good' : ''}">${b.done ? '✔ ' : ''}${M.bountyText(b)}</span></div>
+            ${b.need > 1 ? `<div class="gbar"><i style="width:${Math.round(100 * b.have / b.need)}%"></i></div><div class="dim" style="font-size:11px">${U.fmt(b.have)}/${U.fmt(b.need)}</div>` : ''}
+            <div class="desc">Reward: ${icon('gold')} ${U.fmt(b.reward.gold)} · ${b.reward.seals} Seal${b.reward.seals > 1 ? 's' : ''}</div></div>`;
+        h += `</div><h3 style="margin-top:10px">Seal shop</h3><div class="grid">`;
+        for (const k in D.SEAL_SHOP) {
+            const it = D.SEAL_SHOP[k];
+            h += `<div class="card"><div class="head"><span class="nm">${it.name}</span><span class="lv">${it.cost} Seals</span></div><div class="desc">${it.desc}</div>
+                ${k === 'slot_cache' ? `<label class="statline">Slot <select data-change="sealSlot">${S.SLOTS.map(sl => `<option value="${sl}" ${sealSlot === sl ? 'selected' : ''}>${SLOT_LABEL[sl]}</option>`).join('')}</select></label>` : ''}
+                <button data-act="buySeal" data-k="${k}" ${(s.seals || 0) >= it.cost ? '' : 'disabled'}>Buy</button></div>`;
+        }
+        return h + `</div></div>`;
+    }
     function renderMarket() {
         const s = st();
         const merchant = S.proj(s, 'p_merchant');
         let html = `<h2>Market</h2><p class="dim">Sell surplus for gold. Prices +${Math.round((S.mods(s).sell - 1) * 100)}% from the Trading Post.${merchant ? ' Merchant Contracts automatically sell anything above its limit (blank = never).' : ''}</p>
-            ${contractsHtml(s)}
+            ${bountyHtml(s)}${contractsHtml(s)}
             <h3>Trade</h3><table class="t"><tr><th></th><th>Resource</th><th>Have</th><th>Price</th><th>Sell</th><th${tip('Buy at about ' + D.BUY_MULT + '× the sell price (the Trading Post narrows the gap).')}>Buy</th>${merchant ? '<th>Auto-sell above</th>' : ''}</tr>`;
         for (const k of D.RESOURCE_ORDER) {
             const R = D.RESOURCES[k];
@@ -936,6 +1074,46 @@ RR.ui = (function () {
         return h + `</div></div>`;
     }
 
+    // ── Deep Delve ───────────────────────────────────────────────────────────
+    const MARK_DESC = 'Earned the first time any company reaches a new deepest floor of the Deep Delve. They are never reset. Spend them in the Delve tab.';
+    // The pickaxe emoji has no glyph in the pixel fonts, so the Delve uses the iron pickaxe sprite.
+    function markIcon(size = 16) { return `<img class="px" src="assets/items/iron_pickaxe.png" width="${size}" height="${size}" alt="" style="vertical-align:-3px">`; }
+    function renderDelve() {
+        const s = st(), P = s.persist.delve, dv = s.parties.find(p => p.mode === 'delve');
+        const f = n => D.DELVE.marks(n);
+        let html = `<h2>The Deep Delve</h2><div class="card section" style="border-color:var(--gold)">
+            <p>One company at a time can leave its realm loop and dive: floor after floor, with no camp in between, until it's driven back. Enemies get about 12% tougher every floor, and every 10th floor is a boss's lair. Nothing is lost when a dive ends: the loot is banked after every floor.</p>
+            <p>Each floor draws on a realm you've cleared this run (it moves on every 5 floors). Reaching a floor for the first time ever pays <b class="gold">Delve Marks</b>: ${f(1)} per floor, ${f(10)} from floor 10, ${f(20)} from floor 20, and so on. Your deepest floor also adds ${D.DELVE.value} collapse value per floor.</p>
+            <div class="row-flex"><span style="font-size:18px"${tip(MARK_DESC)}>${markIcon()} Delve Marks: <b class="gold">${P.marks}</b></span>
+                <span class="pill">Deepest floor: <b>${P.best}</b></span><span class="pill">Dives: ${P.dives || 0}</span><span class="pill"${tip('Rope & Pitons let a dive start deeper.')}>Next dive starts at floor ${M.delveStartFloor(s)}</span></div>
+            <p class="dim">${dv ? `${dv.name} is delving${dv.run?.delve ? `, now on floor ${dv.run.delve.floor}` : ''}.` : 'No company is delving.'} Use a company's Delve button on the Expeditions tab, or here:</p>
+            <div class="row-flex">${s.parties.map(p => `<button class="small ${p.mode === 'delve' ? 'on' : ''}" data-act="delveMode" data-p="${p.id}">${markIcon(14)} ${p.name}${p.mode === 'delve' ? ': delving' : ''}</button>`).join('')}</div></div>`;
+        html += `<div class="section"><h3>Delve upgrades</h3><div class="grid">`;
+        for (const k in D.DELVE_UPGRADES) {
+            const u = D.DELVE_UPGRADES[k], lv = P.upgrades[k] || 0, max = lv >= u.max, c = u.cost(lv);
+            html += `<div class="card"><div class="head"><span class="nm">${u.name}</span><span class="lv">${lv}/${u.max}</span></div><div class="desc">${u.desc(Math.max(1, lv))}${lv ? '' : ' <span class="dim">(at level 1)</span>'}</div>
+                ${max ? '<span class="good">Maxed</span>' : `<button data-act="delveUp" data-k="${k}" ${P.marks >= c ? '' : 'disabled'}>Buy (${c} ${markIcon(14)})</button>`}</div>`;
+        }
+        html += `</div></div><div class="section"><h3>Caches</h3><div class="grid">`;
+        for (const k in D.DELVE_CACHES) {
+            const c = D.DELVE_CACHES[k];
+            html += `<div class="card"><div class="head"><span class="nm">${c.name}</span></div><div class="desc">${c.desc}</div><button data-act="delveCache" data-k="${k}" ${P.marks >= c.cost ? '' : 'disabled'}>Open (${c.cost} ${markIcon(14)})</button></div>`;
+        }
+        html += `</div></div><div class="section"><h3>Relic workshop</h3><p class="dim">Empower a relic you own to grow its bonuses by +${Math.round(D.RELIC_EMPOWER.step * 100)}% per level (helpful starting statuses last a turn longer), up to ${D.RELIC_EMPOWER.max} levels. Downsides don't grow. Empowering is permanent: it applies whenever you own that relic, in any run.</p><div class="grid">`;
+        if (!s.relics.length) html += `<div class="dim">No relics this run yet.</div>`;
+        for (const k of s.relics) {
+            const r = C.relics[k], lv = M.relicLv(s, k), ok = D.relicEmpowerable(r), c = D.RELIC_EMPOWER.cost(lv);
+            html += `<div class="card"><div class="head"><span class="nm">${r.name}</span><span class="lv gold">${'★'.repeat(lv)}</span></div><div class="desc">${K.relicDesc(k)}${relicExtras(s, k)}</div>
+                ${!ok ? '<span class="dim">Its effect can’t be empowered.</span>' : lv >= D.RELIC_EMPOWER.max ? '<span class="good">Fully empowered</span>' : `<button data-act="empower" data-k="${k}" ${P.marks >= c ? '' : 'disabled'}>Empower (${c} ${markIcon(14)})</button>`}</div>`;
+        }
+        html += `</div></div><div class="section"><h3>Relic sets</h3><table class="t"><tr><th>Set</th><th>2 relics</th><th>3 relics</th><th>Relics (owned in bold)</th></tr>`;
+        for (const k in D.RELIC_SETS) {
+            const set = D.RELIC_SETS[k];
+            html += `<tr><td class="accent">${set.name}</td><td>${set.desc[2]}</td><td>${set.desc[3]}</td><td>${set.relics.map(r => s.relics.includes(r) ? `<b>${C.relics[r].name}</b>` : `<span class="dim">${C.relics[r].name}</span>`).join(', ')}</td></tr>`;
+        }
+        return html + `</table></div>`;
+    }
+
     // ── Projects ─────────────────────────────────────────────────────────────
     function renderProjects() {
         const s = st();
@@ -947,8 +1125,11 @@ RR.ui = (function () {
             html += `<div class="card" style="border-color:var(--accent)"><div class="head"><span class="nm accent">${p.name}</span></div><div class="desc">${p.desc}</div>${costHtml(p.cost)}
                 <button class="primary" data-act="project" data-k="${k}" ${M.canAfford(s, p.cost) ? '' : 'disabled'}>Begin project</button></div>`;
         }
-        if (!avail.length) html += `<div class="dim">No projects available right now. Keep exploring…</div>`;
+        if (!avail.length) html += `<div class="dim">No projects available right now.</div>`;
         html += `</div>`;
+        const teasers = M.projectTeasers(s).slice(0, 3);
+        if (teasers.length) html += `<h3 style="margin-top:16px">On the horizon</h3><p class="dim">Projects you haven't found yet, and what brings each one out.</p><div class="grid">${teasers.map(x => `<div class="card teaser"><div class="head"><span class="nm">??? project</span>${x.need > 1 ? `<span class="lv dim">${U.fmt(x.cur)}/${U.fmt(x.need)}</span>` : ''}</div>
+            <div class="desc">${x.hint}</div>${x.need > 1 ? `<div class="gbar"><i style="width:${Math.round(100 * x.cur / x.need)}%"></i></div>` : ''}</div>`).join('')}</div>`;
         const done = Object.keys(s.projects).filter(k => s.projects[k] === 'done');
         if (done.length) html += `<h3 style="margin-top:16px">Completed</h3><div class="row-flex">${done.map(k => `<span class="pill" data-tip="${D.PROJECTS[k].desc}">✔ ${D.PROJECTS[k].name}</span>`).join('')}</div>`;
         return html;
@@ -974,9 +1155,33 @@ RR.ui = (function () {
         const after = L.after && s.persist.bestiary['boss_' + k] ? `<p class="good">${L.after}</p>` : '';
         return `<div class="statline lore">${L.text.map(t => `<p>${t}</p>`).join('')}${after}</div>`;
     }
+    // Glossary: one place to look up terms that are otherwise only explained in tooltips.
+    // Later-game terms appear once the player has reached them, so the list doesn't spoil anything.
+    function glossaryHtml(s) {
+        const F = s.settings.folded || (s.settings.folded = {});
+        if (F.glossary === undefined) F.glossary = true;   // starts folded so the realm table stays on top
+        if (folded('glossary')) return `<div class="section">${foldHead('glossary', 'Glossary', 'stats, currencies, encounters and terms')}</div>`;
+        const row = (k, v) => `<tr><td class="gold" style="white-space:nowrap;vertical-align:top">${k}</td><td>${v.charAt(0).toUpperCase() + v.slice(1)}</td></tr>`;
+        const group = (h, rows) => `<tr><th colspan="2" style="text-align:left;padding-top:8px">${h}</th></tr>` + rows.join('');
+        const stats = STAT_HELP.split('. ').map(x => x.replace(/\.$/, '')).map(x => { const i = x.indexOf(':'); return row(x.slice(0, i), x.slice(i + 1).trim() + '.'); });
+        stats.push(row('CRIT', '% chance to land a critical hit for extra damage.'));
+        const cur = [row('Gold', RES_DESC.gold), row('Time Shards', SHARD_DESC)];
+        if (collapseShown(s)) cur.push(row('Rift Shards', RIFT_DESC));
+        if (s.persist.severs > 0 || s.persist.echoes > 0) cur.push(row('Anchor Echoes', ECHO_DESC));
+        if (M.delveUnlocked(s)) cur.push(row('Delve Marks', MARK_DESC));
+        const nodes = Object.entries(NODE_TIP).map(([k, v]) => { const i = v.indexOf(':'); return row(v.slice(0, i), v.slice(i + 1).trim()); });
+        const terms = [
+            row('Tier', 'Each realm has difficulty tiers. Higher tiers mean tougher, more numerous enemies and more loot. Clear a tier to open the next. The T2/5 on a lane means Tier 2, with Tier 5 the highest open.'),
+            row('Stamina', 'Every run costs stamina from each member. Adventurers recover it at camp, twice as fast when resting.'),
+            row('Mastery', 'Each clear earns mastery in that realm: +1% loot and +0.5% walk speed per level there. Kept through a collapse.'),
+            row('Glints', 'Golden sparkles on a lane. Click one (or press G) for a short boost.'),
+        ];
+        if (s.pressureUnlocked > 0) terms.push(row('Rift Pressure', 'A per-company difficulty setting (Relics button) that adds twists for more loot, mastery and XP.'));
+        return `<div class="section">${foldHead('glossary', 'Glossary')}<table class="t">${group('Stats', stats)}${group('Currencies', cur)}${group('Encounters', nodes)}${group('Terms', terms)}</table></div>`;
+    }
     function renderCodex() {
         const s = st();
-        let html = `<h2>Codex</h2><div class="section"><h3>Realms &amp; Mastery</h3><p class="dim">Every clear earns realm mastery: +1% loot and +0.5% walk speed per level in that realm. Mastery survives a Rift Collapse.</p><table class="t">
+        let html = `<h2>Codex</h2>` + glossaryHtml(s) + `<div class="section"><h3>Realms &amp; Mastery</h3><p class="dim">Every clear earns realm mastery: +1% loot and +0.5% walk speed per level in that realm, plus a perk at Lv ${D.MASTERY_PERKS.map(m => m.at).join(', ')} (hover a mastery bar). Mastery survives a Rift Collapse.</p><table class="t">
             <tr><th></th><th>Realm</th><th>Clears</th><th>Wipes</th><th>Best tier</th><th>Mastery</th></tr>`;
         for (const k of D.REALM_ORDER) {
             const R = D.REALMS[k];
@@ -987,7 +1192,7 @@ RR.ui = (function () {
             html += `<tr class="${un ? '' : 'dim'}"><td${un ? tip(realmTip(k)) : ''}>${un ? realmSprite(k) : '<span class="realm-sprite" style="width:32px;height:32px;background:#222"></span>'}</td>
                 <td>${un ? R.name : '???'}${un && R.rbName && R.rbName.replace(/^The /, '') !== R.name ? ` <span class="dim">(${R.rbName})</span>` : ''} <span class="pill" style="color:${D.CHAINS[R.chain].color}">${D.CHAINS[R.chain].name}</span>${R.boss ? ' ☠' : ''}${un ? realmLore(s, k) : `<div class="statline">Unlock: ${req}</div>`}</td>
                 <td>${rs.clears || 0}</td><td>${rs.wipes || 0}</td><td>${rs.maxTier || '–'}</td>
-                <td${un ? tip(`Mastery Lv ${ms.level}: +${ms.level - 1}% loot, +${((ms.level - 1) * 0.5).toFixed(1)}% walk speed here.\n${Math.floor(ms.xp)} / ${M.masteryNeed(ms.level)} XP to next level.`) : ''}>${un ? `Lv ${ms.level} ${bar('xp', ms.xp / M.masteryNeed(ms.level), 'mastery:' + k, 110)}${s.resources.tome >= D.TOME_LORE_COST && ms.level < 99 ? ` <button class="small" data-act="tomeLore" data-k="${k}"${tip(`Realm Lore: spend ${D.TOME_LORE_COST} Arcane Tomes for +1 mastery level here.`)}>+1 (${D.TOME_LORE_COST} tomes)</button>` : ''}` : ''}</td></tr>`;
+                <td${un ? tip(`Mastery Lv ${ms.level}: +${ms.level - 1}% loot, +${((ms.level - 1) * 0.5).toFixed(1)}% walk speed here.\n${Math.floor(ms.xp)} / ${M.masteryNeed(ms.level)} XP to next level.\n\n${masteryPerksText(s, k)}`) : ''}>${un ? `Lv ${ms.level} ${bar('xp', ms.xp / M.masteryNeed(ms.level), 'mastery:' + k, 110)}${(n => n ? ` <span class="pill gold">★${n}</span>` : '')(D.MASTERY_PERKS.filter(m => ms.level >= m.at).length)}${s.resources.tome >= D.TOME_LORE_COST && ms.level < 99 ? ` <button class="small" data-act="tomeLore" data-k="${k}"${tip(`Realm Lore: spend ${D.TOME_LORE_COST} Arcane Tomes for +1 mastery level here.`)}>+1 (${D.TOME_LORE_COST} tomes)</button>` : ''}` : ''}</td></tr>`;
         }
         html += `</table></div><div class="section"><h3>Bestiary</h3><p class="dim">Each foe gives permanent loot: +1% at 10 kills, +2% more at 100, +3% more at 1,000. Survives a Rift Collapse.</p>`;
         for (const chain of D.CHAIN_ORDER) {
@@ -1060,7 +1265,7 @@ ${U.fmt(h.g)} gold per hour`)}><rect x="${(X(h.t) - bw / 2).toFixed(1)}" y="${T}
         let html = `<h2>Rift Collapse</h2>
             <div class="card section" style="border-color:var(--accent)"><p>Collapse the rift to reset your camp, buildings, resources, gear, skills and projects. You keep <b>Rift Shards</b>, upgrades, realm mastery, the bestiary and Time Shards.
             You choose up to ${M.keepCap(P)} adventurers to keep, but they lose their levels unless you have Veteran Memory.</p>
-            <p${tip(collapseTip(s))}>Collapse value: <b style="text-decoration:underline dotted;cursor:help">${M.collapseValue(s)}</b> (best so far ${P.bestCollapseValue || 0}). It grows with the highest tier you've cleared in each realm (weighted by realm difficulty, and by the Rift Pressure you cleared it at), the bosses you've slain, and your lifetime gold.</p>
+            <p${tip(collapseTip(s))}>Collapse value: <b style="text-decoration:underline dotted;cursor:help">${M.collapseValue(s)}</b> (best so far ${P.bestCollapseValue || 0}). It grows with the highest tier you've cleared in each realm (weighted by realm difficulty, and by the Rift Pressure you cleared it at), the bosses you've slain, your lifetime gold and your total realm mastery.${gain <= 0 ? ` <span class="warn">You gain shards once the value passes ${P.bestCollapseValue || 0}${M.collapseValue(s) <= (P.bestCollapseValue || 0) ? `: ${(P.bestCollapseValue || 0) - M.collapseValue(s) + 1} to go` : ''}.</span>` : ''}</p>
             ${P.freefall > 0 ? `<p class="gold">⚓ Freefall: your next ${P.freefall} collapse${P.freefall > 1 ? 's pay' : ' pays'} double Rift Shards.</p>` : ''}
             <div class="row-flex"><span style="font-size:18px">Collapse now for <b class="accent">+${gain}</b> Rift Shards</span>
             <button class="primary" data-act="collapse" ${gain > 0 ? '' : 'disabled'}>Collapse the Rift</button></div></div>
@@ -1318,6 +1523,20 @@ ${U.fmt(h.g)} gold per hour`)}><rect x="${(X(h.t) - bw / 2).toFixed(1)}" y="${T}
         }
         return s.parties.find(p => p.status === 'run') || s.parties.find(p => p.realm && p.running) || null;
     }
+    function vaneModal() {
+        const s = st(), w = D.WEATHER[s.weather.key], nx = D.WEATHER[s.weather.next], lock = M.vaneLock(s), cost = M.vaneCost(s);
+        const hold = D.VANE.holdSeconds + 60 * Math.max(0, S.bld(s, 'weather_vane') - 1);
+        modal(`<h2>Weather Vane</h2><p>Now: <b>${w.name}</b>, ${w.desc} <span class="dim">(${U.fmtTime(Math.max(0, s.weather.until - s.time))} left)</span></p>
+            <p>Next: <b>${nx.name}</b>, ${nx.desc}</p>
+            <p class="dim">Either action costs ${U.fmt(cost.gold)} gold (about ${D.VANE.incomeMin} minutes of income) and the vane then needs ${U.fmtTime(D.VANE.cooldown)} of game time to settle.</p>
+            ${lock ? `<p class="warn">${lock}</p>` : ''}
+            <div class="row-flex"><button data-act="vaneUse" data-k="shift" ${lock ? 'disabled' : ''}>Shift to ${nx.name} now</button><button data-act="vaneUse" data-k="hold" ${lock ? 'disabled' : ''}>Hold ${w.name} ${U.fmtTime(hold)} longer</button><button data-act="closeModal">Close</button></div>`, vaneModal, true);
+    }
+    function standingAnswersHtml(s) {
+        const a = Object.entries(s.settings.oppAlways || {}).filter(([k]) => M.oppDef(k));
+        if (!a.length) return '';
+        return `<h3 style="margin-top:10px">Standing answers</h3><p class="dim">These Opportunities are answered for you at once. Click one to forget it.</p><div class="row-flex">${a.map(([k, i]) => { const d = M.oppDef(k); return `<button class="small" data-act="oppForget" data-k="${k}"${tip('Forget this standing answer.')}>${d.title}: ${d.choices[i]?.label || '?'} ✕</button>`; }).join('')}</div>`;
+    }
     function renderSettings() {
         const s = st();
         const se = s.settings;
@@ -1329,7 +1548,11 @@ ${U.fmt(h.g)} gold per hour`)}><rect x="${(X(h.t) - bw / 2).toFixed(1)}" y="${T}
             <p class="dim"> Battle sounds only play for lanes you can see; big moments (rare finds, relics, bosses, level-ups, glints) play from any tab.</p></div>
             <div class="card section">
             <div class="row-flex"><button data-act="save">Save now</button><button data-act="export">Export save</button><button data-act="import">Import save</button><button class="bad" data-act="hardReset">Hard reset</button><button data-act="credits">Credits</button></div>
-            <p class="dim">The game autosaves every 10 seconds. While it's closed you earn 1 Time Shard per second, up to ${U.fmtTime(S.shardCap(s))} worth.</p>
+            <div class="row-flex" style="margin-top:8px"><button class="small ${goalsOn(s) ? 'on' : ''}" data-act="goalsToggle"${tip('The Next steps card in the sidebar suggests what to do next.\nIt turns itself off after your first collapse.')}>Next steps card: ${goalsOn(s) ? 'on' : 'off'}</button><button class="small" data-act="shortcuts">Keyboard shortcuts (?)</button></div>
+            ${standingAnswersHtml(s)}
+            <div class="row-flex" style="margin-top:8px"><label class="statline">Autosave every <select data-change="autosave">${[10, 30, 60, 120].map(v => `<option value="${v}" ${(se.autosave || 10) === v ? 'selected' : ''}>${v} s</option>`).join('')}</select></label>
+                <label class="statline">Numbers <select data-change="notation"><option value="short" ${se.notation !== 'sci' ? 'selected' : ''}>Short (1.23M)</option><option value="sci" ${se.notation === 'sci' ? 'selected' : ''}>Scientific (1.23e6)</option></select></label></div>
+            <p class="dim">The game also saves when you leave the page. While it's closed you earn 1 Time Shard per second, up to ${U.fmtTime(S.shardCap(s))} worth.</p>
             <p class="dim">Played ${U.fmtTime(s.persist.totalPlaySeconds)} · ${s.stats.runs} runs · ${U.fmt(s.stats.kills)} kills · ${s.stats.glints} glints clicked</p></div>
             ${RR.main.dev ? `<div class="card section"><h3>Dev tools</h3><div class="row-flex">
                 <button data-act="dev" data-k="shards">+10k Time Shards</button><button data-act="dev" data-k="gold">+10k gold</button><button data-act="dev" data-k="mats">+500 all materials</button>
@@ -1357,7 +1580,10 @@ ${U.fmt(h.g)} gold per hour`)}><rect x="${(X(h.t) - bw / 2).toFixed(1)}" y="${T}
             ${line('https://flowerheadmusic.itch.io/somewhat-good-lofi', 'Somewhat Good Lofi', 'Flowerhead')}
             ${line('https://not-jam.itch.io/not-jam-music-pack', 'NOT JAM MUSIC PACK', 'NOT JAM')}
             ${line('https://www.bfxr.net/', 'bfxr (custom SFX maker)', 'increpare')}
-            ${line('https://dagurasusk.itch.io/retrosounds', 'Retro Sounds', 'DASK', 24)}
+            ${line('https://dagurasusk.itch.io/retrosounds', 'Retro Sounds', 'DASK', 20)}
+            ${head('Fonts')}
+            ${line('https://github.com/eifetx/Pixelify-Sans', 'Pixelify Sans', 'The Pixelify Sans Project Authors')}
+            ${line('https://departuremono.com/', 'Departure Mono', 'Helena Zhang', 24)}
             <div style="color:#aaa; font-size:10px;"><i>Thank you for playing my game!</i> -Juniper</div>
             <img class="px" style="float:none; margin-top:8px;" src="assets/portraits/juniper_heart.png" alt="A drawing of game dev Juniper">
             <div style="margin-top:16px; border-top:1px solid var(--line); padding-top:12px;"><button data-act="closeModal">Close</button></div>
@@ -1412,6 +1638,8 @@ ${U.fmt(h.g)} gold per hour`)}><rect x="${(X(h.t) - bw / 2).toFixed(1)}" y="${T}
         const pin = t => { const r = t.getBoundingClientRect(); pinned = { text: t.dataset.tip, x: r.left + r.width / 2, above: r.top, below: r.bottom, until: performance.now() + 6000 }; mouse = null; updateTooltip(); };
         document.addEventListener('touchstart', e => {
             lastTouch = Date.now();
+            const se = st()?.settings;
+            if (se && !se.touchHinted) { se.touchHinted = true; setTimeout(() => toast('Tip: press and hold a button to see what it does. Tap info text to read it.'), 600); }
             const t = e.target.closest('[data-tip]');
             clearTimeout(timer);
             if (!t || !t.dataset.tip) { if (pinned && !e.target.closest('#tooltip')) { pinned = null; updateTooltip(); } return; }
@@ -1530,6 +1758,22 @@ ${U.fmt(h.g)} gold per hour`)}><rect x="${(X(h.t) - bw / 2).toFixed(1)}" y="${T}
                 if (d.k === 'forceCollapse') { const ns = M.collapse(s, s.roster.map(c => c.id)); RR.main.replaceState(ns); tab = 'collapse'; laneSig = ''; toast('Dev: forced a collapse.', 'gold'); break; }
                 RR.main.devAction(d.k); break;
             case 'mute': s.settings.muted = !s.settings.muted; applyAudio(); break;
+            case 'delveMode': { const p = s.parties.find(q => q.id === pid); const e = M.act.setMode(s, pid, p.mode === 'delve' ? null : 'delve'); if (e) err(e); else toast(p.mode === 'delve' ? `${p.name} will dive the Deep Delve${p.status === 'run' ? ' after this run' : ''}.` : `${p.name} returns to ${p.realm ? D.REALMS[p.realm].name : 'its realm'} after this dive.`); laneSig = ''; break; }
+            case 'delveUp': err(M.act.buyDelveUpgrade(s, d.k)); break;
+            case 'delveCache': { const r = M.act.buyCache(s, d.k); if (r?.item) toast(`The cache holds ${r.item}. It's in your stash.`, 'gold'); else err(r); break; }
+            case 'empower': err(M.act.empowerRelic(s, d.k)); break;
+            case 'oppAlways': { const o = s.opportunities.find(x => x.id === d.o); if (!o) break; s.settings.oppAlways = Object.assign({}, s.settings.oppAlways, { [o.key]: +d.i }); const def = M.oppDef(o.key); M.act.resolveOpportunity(s, d.o, +d.i); toast(`From now on, ${def.title}: ${def.choices[+d.i].label}.`); break; }
+            case 'oppForget': { const a = Object.assign({}, s.settings.oppAlways); delete a[d.k]; s.settings.oppAlways = a; break; }
+            case 'vane': vaneModal(); return;
+            case 'vaneUse': err(M.act.vaneUse(s, d.k)); if (modalRefresh) modalRefresh(); break;
+            case 'mutator': { const p = s.parties.find(q => q.id === pid); err(M.act.setMutator(s, pid, d.k, !p.mutators?.[d.k])); if (modalRefresh) modalRefresh(); laneSig = ''; break; }
+            case 'rerollBounties': err(M.act.rerollBounties(s)); break;
+            case 'buySeal': { const r = M.act.buySeal(s, d.k, sealSlot); if (r?.item) toast(`Bought: ${r.item}.`, 'gold'); else err(r); break; }
+            case 'hideGoals': s.settings.goals = false; toast('Next steps hidden. Turn the card back on in Settings.'); break;
+            case 'goalsToggle': s.settings.goals = !goalsOn(s); break;
+            case 'logFilter': s.settings.logFilter = d.k; break;
+            case 'logModal': logModal(); return;
+            case 'shortcuts': shortcutsModal(); return;
             case 'musicMode': s.settings.musicMode = d.k; break;
         }
         if (modalRefresh) modalRefresh();
@@ -1544,6 +1788,7 @@ ${U.fmt(h.g)} gold per hour`)}><rect x="${(X(h.t) - bw / 2).toFixed(1)}" y="${T}
             case 'fcRealm': forecastModal(+d.p, t.value); return;
             case 'tactic': M.act.setTactic(s, +d.c, +d.i, d.k, t.value); if (modalRefresh) modalRefresh(); return;
             case 'job': M.act.setJob(s, +d.c, t.value); break;
+            case 'build': { const c = M.charById(s, +d.c), e = M.act.setBuild(s, +d.c, d.k, t.value); if (e) { err(e); t.value = K.buildOf(c, d.k).key; } else toast(`${c.name} now follows the ${K.buildOf(c, d.k).name} build.`); refresh(true); return; }
             case 'autoPromote': M.act.setAutoPromote(s, +d.c, t.value); break;
             case 'brew': s.brewTargets[d.k] = Math.max(0, Math.floor(+t.value || 0)); break;
             case 'vol': s.settings[d.k] = +t.value; applyAudio(); break;
@@ -1551,6 +1796,11 @@ ${U.fmt(h.g)} gold per hour`)}><rect x="${(X(h.t) - bw / 2).toFixed(1)}" y="${T}
             case 'collapseChallenge': collapseOpts.challenge = t.value || null; collapseModal(); return;
             case 'collapseRelic': collapseOpts.relic = t.value || null; collapseModal(); return;
             case 'severKeepsake': severOpts.keepsake = t.value || null; severModal(); return;
+            case 'supply': { const p = s.parties.find(q => q.id === +d.p); if (p) p.supplies = Object.assign({}, M.supplies(p), { [d.k]: +t.value }); if (modalRefresh) modalRefresh(); return; }
+            case 'sealSlot': sealSlot = t.value; return;
+            case 'forgeSort': s.settings.forgeSort = t.value; break;
+            case 'autosave': s.settings.autosave = +t.value || 10; break;
+            case 'notation': s.settings.notation = t.value; U.setNotation(t.value); laneSig = ''; break;
             case 'autoPct': s.persist.autoCollapse.pct = U.clamp(Math.floor(+t.value || 0), 0, 500); break;
         }
         refresh(true);
@@ -1581,7 +1831,7 @@ ${U.fmt(h.g)} gold per hour`)}><rect x="${(X(h.t) - bw / 2).toFixed(1)}" y="${T}
         if (!force && (now - lastFull < 400 || now - lastScroll < 250)) return;
         lastFull = now;
         const scroll = $('#view').scrollTop;
-        const fn = { roster: renderRoster, camp: renderCamp, forge: renderForge, alchemy: renderAlchemy, market: renderMarket, projects: renderProjects, codex: renderCodex, stats: renderStats, collapse: renderCollapse, settings: renderSettings }[tab];
+        const fn = { roster: renderRoster, camp: renderCamp, forge: renderForge, alchemy: renderAlchemy, market: renderMarket, projects: renderProjects, codex: renderCodex, stats: renderStats, collapse: renderCollapse, delve: renderDelve, settings: renderSettings }[tab];
         if (!fn) { tab = 'expeditions'; return; }
         let html;
         try { html = fn(); } catch (e) { console.error(e); html = `<h2>Something went wrong</h2><p class="bad">${esc(e.message)}</p><pre class="dim" style="white-space:pre-wrap;font-size:11px">${esc((e.stack || '').split('\n').slice(0, 4).join('\n'))}</pre><p class="dim">Please send this to the developer. Other tabs still work.</p>`; }
@@ -1609,6 +1859,7 @@ ${U.fmt(h.g)} gold per hour`)}><rect x="${(X(h.t) - bw / 2).toFixed(1)}" y="${T}
         window.addEventListener('blur', release);
         document.addEventListener('click', onClick);
         document.addEventListener('change', onChange);
+        document.addEventListener('keydown', onKey);
         const onScroll = () => { lastScroll = performance.now(); };
         $('#view').addEventListener('scroll', onScroll, { passive: true });
         window.addEventListener('scroll', onScroll, { passive: true });   // mobile layout scrolls the page
@@ -1618,12 +1869,44 @@ ${U.fmt(h.g)} gold per hour`)}><rect x="${(X(h.t) - bw / 2).toFixed(1)}" y="${T}
         refresh(true);
     }
 
+    // ── Keyboard shortcuts ───────────────────────────────────────────────────
+    function grabGlint() {
+        const m = M.act.clickGlint(st());
+        if (m) { toast('✦ ' + m, 'gold'); RR.sound?.play('coins', { semitones: 5 }); RR.sound?.play('glint', { semitones: 7 }); }
+        return !!m;
+    }
+    function shortcutsModal() {
+        const k = (key, what) => `<tr><td><span class="pill">${key}</span></td><td>${what}</td></tr>`;
+        modal(`<h2>Keyboard shortcuts</h2><table class="t">${k('1–9, 0', 'Switch tabs, in the order they appear')}${k('G', 'Grab the current Rift Glint')}${k('L', 'Open the full event log')}${k('Esc', 'Close a window')}${k('?', 'Show this list')}</table>
+            <div style="text-align:right;margin-top:10px"><button data-act="closeModal">Close</button></div>`);
+    }
+    function onKey(e) {
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        const tag = e.target?.tagName;
+        if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+        const m = $('#modal'), open = !m.classList.contains('hidden');
+        if (e.key === 'Escape') {
+            if (open && m.querySelector('[data-act="closeModal"]')) { closeModal(); refresh(true); e.preventDefault(); }
+            else document.body.classList.remove('sidebar-open');
+            return;
+        }
+        if (open || st().needsClass) return;   // keys don't act behind a window
+        const tabs = tabsVisible(st());
+        const i = e.key === '0' ? 9 : '123456789'.indexOf(e.key);
+        if (i >= 0 && tabs[i]) { if (tab !== tabs[i][0]) { RR.sound?.play('panel'); tab = tabs[i][0]; $('#view').scrollTop = 0; refresh(true); revealActiveTab(); } e.preventDefault(); return; }
+        const key = e.key.toLowerCase();
+        if (key === 'g') { if (!grabGlint()) toast('No Rift Glint right now.'); refresh(true); }
+        else if (key === 'l') logModal();
+        else if (e.key === '?') shortcutsModal();
+    }
+
     function applyAudio() { const se = st().settings; RR.sound?.setVolumes(se.music ?? 50, se.sfx ?? 70, se.muted); }
     function startClassModal() {
         const s = st();
         modal(`<h2>Riftrunners</h2>
             <p>A rift has opened beside your camp. Your first adventurer, <b>${s.roster[0].name}</b>, will explore it on their own: walking through fights, chests, traps and <span class="accent">Opportunities</span> automatically, run after run.</p>
-            <p>Choose ${s.roster[0].name}'s class. These are Riftbreakers' ten starting classes; each promotes at Lv ${K.PROMOTION_LEVEL} into one of two advanced classes. You can recruit the others later at the Tavern.</p>
+            <p>Choose ${s.roster[0].name}'s class. There are ten starting classes, and each promotes at Lv ${K.PROMOTION_LEVEL} into one of two advanced classes. You can recruit the others later at the Tavern.</p>
+            <p class="dim">The game only progresses while it's open. Time away becomes <span class="blue">Time Shards</span>, which you spend to run the game 2× to 10× faster.</p>
             <div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(150px,1fr))">${K.T1.map(j => `<button data-act="startClass" data-k="${j}"${tip(classTip(j))} style="text-align:left"><b style="color:${K.cls(j).color}">${K.className(j)}</b><br><small class="dim">${K.cls(j).role || ''}</small></button>`).join('')}</div>
             <p class="dim" style="margin-top:8px">Hover a class for details. Solo-friendly picks: Spellblade, Stoneshaper or Warlord.</p>`);
     }

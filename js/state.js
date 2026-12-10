@@ -27,7 +27,9 @@ RR.state = (function () {
             challenges: {},
             // Sever the Anchor (second layer). anchorShards: shards earned since the last sever.
             echoes: 0, lifetimeEchoes: 0, severs: 0, anchorShards: 0, anchor: {}, keystone2: null,
-            site: null, sites: {}, freefall: 0, chronicle: [], autoCollapse: { on: false, pct: 10 } };
+            site: null, sites: {}, freefall: 0, chronicle: [], autoCollapse: { on: false, pct: 10 },
+            // The Deep Delve: deepest floor ever, unspent Delve Marks, mark upgrades. relicLv: empowered relics.
+            delve: { best: 0, marks: 0, lifetimeMarks: 0, dives: 0, upgrades: {} }, relicLv: {} };
     }
 
     function newRun(persist) {
@@ -275,7 +277,7 @@ RR.state = (function () {
         return st;
     }
 
-    function addLog(s, text, type = 'info') { s.log.unshift({ t: s.time, text, type }); if (s.log.length > 60) s.log.length = 60; }
+    function addLog(s, text, type = 'info') { s.log.unshift({ t: s.time, text, type }); if (s.log.length > 300) s.log.length = 300; }
 
     // ── Save / load ──────────────────────────────────────────────────────────
     function serialize(s) {
@@ -307,6 +309,7 @@ RR.state = (function () {
         const s = Object.assign(base, obj);
         s.persist = Object.assign(newPersistent(), obj.persist || {});
         s.persist.life = Object.assign(newPersistent().life, s.persist.life || {});
+        s.persist.delve = Object.assign(newPersistent().delve, s.persist.delve || {});
         // Saves from before Sever the Anchor: every shard so far counts toward the first sever.
         if (obj.persist && obj.persist.anchorShards === undefined) s.persist.anchorShards = s.persist.lifetimeShards || 0;
         if (s.keystoneSwapped && s.keystoneSwaps === undefined) s.keystoneSwaps = 1;

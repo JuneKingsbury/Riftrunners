@@ -203,7 +203,7 @@ RR.anim = (function () {
                     ctx.globalAlpha = p.alpha * Math.sin(Math.min(1, t * 1.3) * Math.PI) * 0.9;
                     ctx.fillRect(Math.round(x - r), Math.round(y - r), Math.round(r * 2), Math.round(r * 2));
                 } else if (p.kind === 'glyph') {
-                    ctx.fillStyle = p.color; ctx.font = `bold ${Math.round(9 * K)}px monospace`; ctx.textAlign = 'center';
+                    ctx.fillStyle = p.color; ctx.font = `${Math.round(9 * K)}px 'RR', monospace`; ctx.textAlign = 'center';
                     ctx.fillText(p.glyph, x + Math.sin(sec * 15 + p.wob) * 2 * K, y);
                 } else if (p.kind === 'spark') {
                     const len = (4 + t * 7) * K;

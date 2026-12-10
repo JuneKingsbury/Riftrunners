@@ -636,7 +636,7 @@ RR.gfx = (function () {
                         const nx = (at.x + 8 + (a.dx || 0)) * SC, ny = (at.y - 2 - k * 10) * SC;
                         const pop = k < 0.15 ? 1 + (0.15 - k) * 3 : 1;
                         x.globalAlpha = 1 - Math.max(0, k - 0.6) / 0.4;
-                        x.font = `${Math.round((a.big ? 18 : 14) * pop)}px 'Pixelify Sans', monospace`; x.textAlign = 'center';
+                        x.font = `${Math.round((a.big ? 18 : 14) * pop)}px 'RR', 'Pixelify Sans', monospace`; x.textAlign = 'center';
                         x.lineWidth = 3; x.strokeStyle = '#000'; x.strokeText(a.text, nx, ny);
                         x.fillStyle = a.color; x.fillText(a.text, nx, ny); x.globalAlpha = 1;
                         break;
@@ -644,7 +644,7 @@ RR.gfx = (function () {
                     case 'label': {
                         const lx = ((at ? at.x : a.x) + 8) * SC, ly = ((at ? at.y : a.y) - (a.low ? 12 : 7) - k * 4) * SC;
                         x.globalAlpha = 1 - k * k;
-                        x.font = `12px 'Pixelify Sans', monospace`; x.textAlign = 'center';
+                        x.font = `12px 'RR', 'Pixelify Sans', monospace`; x.textAlign = 'center';
                         x.lineWidth = 3; x.strokeStyle = '#000'; x.strokeText(a.text, lx, ly);
                         x.fillStyle = a.color; x.fillText(a.text, lx, ly); x.globalAlpha = 1;
                         break;
@@ -653,7 +653,7 @@ RR.gfx = (function () {
                         const lx = a.x + k * 6, ly = a.y - Math.sin(Math.min(1, k * 1.4) * Math.PI * 0.8) * 14;
                         x.globalAlpha = 1 - Math.max(0, k - 0.7) / 0.3;
                         if (a.sprite) draw(x, img(a.sprite), lx, ly, { size: 10 });
-                        x.font = `12px 'Pixelify Sans', monospace`; x.textAlign = 'left';
+                        x.font = `12px 'RR', 'Pixelify Sans', monospace`; x.textAlign = 'left';
                         x.lineWidth = 3; x.strokeStyle = '#000'; x.strokeText(a.text, (lx + 10) * SC, (ly + 7) * SC);
                         x.fillStyle = '#ffe9a0'; x.fillText(a.text, (lx + 10) * SC, (ly + 7) * SC); x.globalAlpha = 1;
                         break;
@@ -673,16 +673,16 @@ RR.gfx = (function () {
                         const im = ent(a.sprite), sz = Math.round(bandH * 0.9);
                         if (ready(im)) { x.imageSmoothingEnabled = false; x.drawImage(im, cx - sz - 18, by + (bandH - sz) / 2, sz, sz); }
                         x.textAlign = 'left'; x.lineWidth = 4; x.strokeStyle = '#000';
-                        x.font = `${Math.round(bandH * 0.32)}px 'Pixelify Sans', monospace`;
+                        x.font = `${Math.round(bandH * 0.32)}px 'RR', 'Pixelify Sans', monospace`;
                         x.strokeText(a.name, cx, by + bandH * 0.5); x.fillStyle = '#ffe9c0'; x.fillText(a.name, cx, by + bandH * 0.5);
-                        x.font = `${Math.round(bandH * 0.19)}px 'Pixelify Sans', monospace`;
+                        x.font = `${Math.round(bandH * 0.19)}px 'RR', 'Pixelify Sans', monospace`;
                         x.strokeText(a.sub, cx + 2, by + bandH * 0.78); x.fillStyle = a.color; x.fillText(a.sub, cx + 2, by + bandH * 0.78);
                         x.restore();
                         break;
                     }
                     case 'banner': {
                         x.globalAlpha = Math.min(1, (1 - k) * 3);
-                        x.font = `${a.small ? 16 : 22}px 'Pixelify Sans', monospace`; x.textAlign = 'center';
+                        x.font = `${a.small ? 16 : 22}px 'RR', 'Pixelify Sans', monospace`; x.textAlign = 'center';
                         const by = (a.small ? 10 : 24) * SC - k * 12;
                         x.lineWidth = 4; x.strokeStyle = '#000'; x.strokeText(a.text, this.cv.width / 2, by);
                         x.fillStyle = a.color; x.fillText(a.text, this.cv.width / 2, by); x.globalAlpha = 1;
@@ -767,14 +767,14 @@ RR.gfx = (function () {
                 x.fillStyle = 'rgba(0,0,0,0.7)'; x.fillRect((px + 1) * SC - 1, (py - 2) * SC - 1, 14 * SC + 2, 5);
                 x.fillStyle = '#e8c050'; x.fillRect((px + 1) * SC, (py - 2) * SC, 14 * SC * stam, 3);
                 if (p.status === 'defeated' || stam < 0.5) {
-                    x.font = `12px 'Pixelify Sans', monospace`; x.fillStyle = 'rgba(200,220,255,' + (0.5 + 0.5 * Math.sin(now / 400 + c.id)) + ')';
+                    x.font = `12px 'RR', 'Pixelify Sans', monospace`; x.fillStyle = 'rgba(200,220,255,' + (0.5 + 0.5 * Math.sin(now / 400 + c.id)) + ')';
                     x.fillText('z', (px + 13 + Math.sin(now / 500 + c.id) * 2) * SC, (py - 3 - ((now / 60 + c.id * 20) % 20) / 4) * SC);
                 }
             }
             this.parts.draw(x, now, 0);
             if (p.status === 'defeated') { x.fillStyle = 'rgba(80,0,0,0.3)'; x.fillRect(0, 0, this.cv.width, this.cv.height); }
             if (!members.length) {
-                x.font = `16px 'Pixelify Sans', monospace`; x.fillStyle = '#cdb'; x.textAlign = 'center';
+                x.font = `16px 'RR', 'Pixelify Sans', monospace`; x.fillStyle = '#cdb'; x.textAlign = 'center';
                 x.fillText('Assign adventurers to this company', this.cv.width / 2, this.cv.height / 2);
             }
         }
@@ -877,7 +877,7 @@ RR.gfx = (function () {
             if (busy && j === 'alchemy' && Math.random() < 3 * dt) camp.parts.add({ kind: 'sq', x: (sx + 5 + Math.random() * 6) * SC, y: (oy + 31) * SC, vx: (Math.random() - 0.5) * 6, vy: -18 - Math.random() * 10, life: 900, color: Math.random() < 0.5 ? '#88ff88' : '#c9a0ff', size: 3, alpha: 0.8 });
             if (j === 'study' && extras.length > 1) { const cx = (sx + 16 + 14 + 8) * SC; camp.parts.candle(cx, (oy + 28) * SC, dt); glow(x, cx, (oy + 30) * SC, 30, '255,190,90', 0.22); }
             if (busy && j === 'forage' && Math.random() < 1.2 * dt) camp.parts.add({ kind: 'sq', x: (sx + Math.random() * Math.min(30, sw - 10)) * SC, y: (oy + 28) * SC, vx: 10, vy: 12, life: 1500, color: '#7cc850', size: 3, alpha: 0.8 });
-            x.font = `12px 'Pixelify Sans', monospace`; x.textAlign = 'center'; x.fillStyle = 'rgba(0,0,0,0.6)';
+            x.font = `12px 'RR', 'Pixelify Sans', monospace`; x.textAlign = 'center'; x.fillStyle = 'rgba(0,0,0,0.6)';
             const lw = Math.min(40, sw - 4);
             x.fillRect((mid - lw / 2) * SC, (oy + 57) * SC, lw * SC, 6 * SC);
             x.fillStyle = '#e8dcb0'; x.fillText(D.JOBS[j].name, mid * SC, (oy + 62) * SC);
@@ -894,7 +894,7 @@ RR.gfx = (function () {
             const a = A.compose(st, { now, facing: flip ? -1 : 1, speed: 0, work: j !== 'rest' });
             draw(x, img('effects/shadow.png'), px, py + 2, { alpha: 0.45 });
             A.drawComposed(x, spr, (px + 8) * SC, (py + 16) * SC, 16 * SC, a, flip);
-            if (j === 'rest') { x.font = `12px 'Pixelify Sans', monospace`; x.fillStyle = 'rgba(200,220,255,0.8)'; x.fillText('z', (px + 14) * SC, (py - ((now / 80 + c.id * 13) % 16) / 3) * SC); }
+            if (j === 'rest') { x.font = `12px 'RR', 'Pixelify Sans', monospace`; x.fillStyle = 'rgba(200,220,255,0.8)'; x.fillText('z', (px + 14) * SC, (py - ((now / 80 + c.id * 13) % 16) / 3) * SC); }
         }
         camp.parts.draw(x, now, 0);
     }

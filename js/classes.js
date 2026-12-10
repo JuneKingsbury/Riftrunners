@@ -139,15 +139,29 @@ RR.cls = (function () {
         c.origin = c.job; c.job = to;
         return true;
     }
-    // Skill points are always spent automatically along each class's default build
-    // ('ward' = learn, 'ward+' = rank up). The only character choice is the promotion. Returns what it bought.
+    // Each class has named builds (ordered skill plans). c.build[job] holds the player's pick for that
+    // class; without one, the first build is used.
+    function builds(job) { return cls(job).builds || []; }
+    function buildOf(c, job) { const b = builds(job); return b.find(x => x.key === c.build?.[job]) || b[0] || null; }
+    // Refund every skill point and spend them again along the chosen builds. Keeps the first skill of
+    // the base class, the same one a new recruit starts with.
+    function respec(c) {
+        c.learned = []; c.ranks = {};
+        const base = c.origin || c.job, b = buildOf(c, base);
+        const first = b ? b.steps.find(st => !st.endsWith('+')) : Object.keys(cls(base).learnable || {})[0];
+        if (first) c.learned.push(first);
+        autoSpend(c);
+        autoLoadout(c);
+    }
+    // Skill points are always spent automatically along each class's chosen build
+    // ('ward' = learn, 'ward+' = rank up). Returns what it bought.
     function autoSpend(c) {
         const bought = [];
         for (let guard = 0; guard < 40; guard++) {
             if (spFree(c) <= 0) break;
             let did = false;
             for (const j of jobs(c)) {
-                const b = (cls(j).builds || [])[0];
+                const b = buildOf(c, j);
                 const steps = b ? b.steps : Object.keys(cls(j).learnable || {});
                 for (const st of steps) {
                     const up = st.endsWith('+'), key = st.replace('+', '');
@@ -267,7 +281,7 @@ RR.cls = (function () {
 
     // ── Character creation ───────────────────────────────────────────────────
     function startingKit(c) {
-        const b = (cls(c.job).builds || [])[0];
+        const b = buildOf(c, c.job);
         const first = b ? b.steps.find(st => !st.endsWith('+')) : Object.keys(cls(c.job).learnable)[0];
         if (first && !c.learned.includes(first)) c.learned.push(first);
         autoLoadout(c);
@@ -276,7 +290,7 @@ RR.cls = (function () {
     return {
         MAX_RANK, PROMOTION_LEVEL, T1: T1_ORDER, FRONT, cls, className, ability, slotOf, upgradeable, fillDesc, idleNote,
         level, spEarned, spSpent, spFree, jobs, learnable, rank, learnBlocker, learn, canUpgrade, upgrade, canPromote, promote,
-        autoSpend, autoLoadout, actions, stats, itemGrants, itemDef, itemStats, enchantMult, canEquip, ranged, itemScore, RARITY, rarityOf,
+        autoSpend, autoLoadout, actions, builds, buildOf, respec, stats, itemGrants, itemDef, itemStats, enchantMult, canEquip, ranged, itemScore, RARITY, rarityOf,
         relic, startingKit, RACE_BONUS, ITEM_STATS, travelPct, classDesc, relicDesc,
     };
 })();

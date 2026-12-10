@@ -17,6 +17,8 @@ http://localhost:8000.
 | `js/ui.js` | DOM tabs and lane headers |
 | `js/main.js` | Real-time loop, Time Shards, offline handling, autosave, dev actions |
 | `scripts/balance.js` | `node scripts/balance.js [minutes] [-v]`: a greedy bot plays N minutes and prints a milestone timeline |
+| `scripts/check-goals.js` | `node scripts/check-goals.js`: fuzzes random states to check every project's `need()` hint agrees with its `trigger()` |
+| `scripts/delve.js` | `node scripts/delve.js [level]`: a 3-person company at that level dives the Deep Delve twice and prints floors, marks and seconds per floor |
 | `scripts/shot.js` | Electron screenshot harness (uses Rifthold's electron): `electron scripts/shot.js out.png "<js>" <waitMs>` |
 
 ## How Rifthold systems were mapped
@@ -101,18 +103,134 @@ Why: the whole Scar cost 996 shards and collapse value topped out around 900, so
 
 ## Backlog / expansion ideas
 **Maybe later** (deferred, Nov 2026)
-- Mutators as per-party toggles (Blood Moon: +50% enemy damage, +50% rare loot).
-- Synergies (friend/rival bonuses) from Rifthold's social system, built up by being in the same party.
-- Mastery pool checkpoints (Melvor): spend pooled mastery XP for realm-wide bonuses.
 - A larger "watch" view: click a lane to open a 2× fullscreen diorama with the full combat log.
+- Done in Dec 2026: mutators (Blood Moon, Glass Road), bonds (the synergy idea), mastery perks (the checkpoint idea, as fixed milestones rather than a spendable pool).
 
 **Decided against**
 - Walking animation frames: the current single-frame bob reads fine.
 
 **Other ideas**
-- More than one opportunity per run at higher tiers.
-- Potion thresholds as tactics ("drink below 50%").
-- Teach the balance bot to use beasts, tactics, contracts and rerolls.
+- Teach the balance bot to use beasts, tactics, contracts, rerolls, builds, the Delve and bounties. `scripts/delve.js` covers Delve pacing for now.
+- Show the top Next steps goal in the mobile top bar (on phones the card is only visible with the sidebar open).
+- Bot runs of the same code vary a lot (lifetime gold at 3 h ranged 1.2M–9M in Dec 2026 checks). Compare several runs before trusting a balance change.
+- Done in Dec 2026: two Opportunities per run (mastery 50), potion thresholds (company Supplies).
+
+## New-player guidance (Dec 2026)
+- **Next steps card** (sidebar, `goalsHtml` in ui.js, `goals(s)` in sim.js). It shows up to three suggestions in this order:
+  1. a defeated company that won't resume by itself (no Field Medic yet)
+  2. up to two things you can do now (an affordable project, or a first building)
+  3. the next realm to discover
+  4. things you're saving up for, with the scarcest resource shown, e.g. "11/15 Wood"
+  5. buildings and projects still to discover
+
+  Clicking one opens its tab. The card turns itself off after the first collapse, and `settings.goals` (true / false / unset) can override that from Settings or the ✕ button.
+- **Project hints** (`PROJECT_HINTS` in data.js): each project has a `hint` and a `need(s)` returning `[current, target]`. They feed the card and the Projects tab's **On the horizon** teasers (`projectTeasers`, in PROJECTS order, one per distinct hint). `need` repeats the `trigger` logic, so run `node scripts/check-goals.js` after changing either.
+- `buildingRevealed(s, k)` in sim.js is now the one place that decides whether the Camp lists a building.
+- **Event log:** keeps 300 entries (was 60). It has filter chips (All / Story / Finds / Projects / Danger / Notices, saved in `settings.logFilter`) and a full view (⤢ or L) with game-time ages.
+  - *Notices* are the last 100 toasts. They're kept in memory only, not saved, and left out of All so routine confirmations don't bury the story.
+- **Keyboard** (`onKey` in ui.js):
+  - 1–9 and 0 switch to the visible tabs in order
+  - G grabs the current glint
+  - L opens the log
+  - Esc closes any window that has a Close button (so not the class picker)
+  - ? lists the shortcuts
+
+  Keys do nothing while typing in a field or while a window is open.
+- **Codex glossary** (folded by default): stats, currencies, encounter types and terms. It's built from the same strings as the tooltips (`STAT_HELP`, `NODE_TIP`, `RES_DESC`, `SHARD_DESC`, …). Rift Shards, Anchor Echoes and Rift Pressure only appear once reached.
+- **Wording:** the class picker now explains Time Shards up front. Lane buttons read "📊 Forecast" and "✦ Relics n/m". Player-facing "Riftbreakers" mentions are gone (code comments keep them).
+- Not done yet: on phones the card lives in the slide-out sidebar, so it's only visible with the menu open.
+
+## Builds, mastery perks and the mastery collapse term (Dec 2026)
+- **Build choice.** Every class has two named builds (from Riftbreakers). The Roster card has a Build dropdown per class the adventurer holds, base and promoted.
+  - The pick is stored in `c.build[job]`. `K.buildOf` falls back to the first build.
+  - Changing it calls `K.respec`, which refunds every skill point and re-spends them along the new plan.
+  - It's free below Lv 10, then costs `25 × Lv^1.6` gold (`D.respecCost`), which also gives late gold a use.
+  - Kept adventurers keep their picks through a collapse (`rebuildRun` respecs them).
+  - The old `delete c.builds` migration in `hydrate` is for an older, unrelated field and is left alone.
+- **Mastery perks** (`D.MASTERY_PERKS`, per realm, kept forever with mastery):
+
+  | Mastery | Perk | Effect |
+  |---|---|---|
+  | 10 | Trailwise | +1 chest |
+  | 25 | Hunting Grounds | at least one elite per run |
+  | 50 | Second Sight | up to 2 Opportunities |
+  | 75 | Old Haunts | −25% stamina cost |
+  | 99 | Realm Master | +25% loot |
+
+  `buildNodes` takes the perks as an argument, and `masteryPerk(s, realm, key)` is the check. Reaching one logs a ★ story line, and that includes buying it with Realm Lore tomes. The Codex shows a ★n count, and its tooltip lists every perk.
+- **Collapse value** now adds 0.25 per realm mastery level above 1, summed over all realms (`MASTERY_VALUE`). Mastery survives collapses, so collapse value keeps growing slowly instead of capping out once every realm is at its tier limit.
+  - The Collapse tab shows how far the value is from your best.
+  - Bot check: about 150 shards' worth by 3 h, vs 124 before.
+
+## The Deep Delve, empowered relics and relic sets (Dec 2026)
+Why: collapse value and most rewards had a ceiling. The Delve is endless, and its deepest floor feeds collapse value.
+- **Unlock:** after the first collapse. A company's ⛏ Delve button sets `p.mode = 'delve'`. Only one company may delve at a time, and it dives again after resting, like a realm loop.
+- **A dive is a normal run with `run.delve = { floor }`:**
+  - `startRun(s, p, cost, over)` takes the realm, tier and nodes for the floor.
+  - At the end of a floor's nodes, `nextFloor` banks the loot (so a reload loses nothing), heals 10% (+10% per Bedroll Camps level, and knocked-out members get up) and builds the next floor.
+  - `wipe` and Retreat call `endDelve`, which keeps all loot and sends the company to rest. It doesn't count as defeated.
+  - Dives skip `completeRun`, so they never add realm clears or mastery.
+- **Floors:**
+  - Floor F uses a realm cleared *this run* (`delvePool`), moving on every 5 floors. Every 10th floor is a boss realm's lair.
+  - `delveTier` picks a fractional tier so enemy HP is `0.5 × 1.12^(F−1)` whatever the realm.
+  - A floor is combat, then a chest (or a 15% Opportunity), then combat, or an elite on every 5th floor. There's no Rift Pressure in the Delve.
+  - Pacing from `scripts/delve.js`: about 17 s a floor (31 s on boss floors). Lv 20 / 30 / 45 companies reach about floor 18 / 27 / 31.
+- **Delve Marks** (`persist.delve`, never reset):
+  - Reaching a floor for the first time ever pays `1 + floor(F/10)`.
+  - Marks buy upgrades (`DELVE_UPGRADES`: Lantern loot, Bedroll heal, Pitons start depth, Satchel potion carry) and caches (a rare or legendary item at your current act).
+  - They also pay for empowering relics.
+- **Collapse value** adds 2 per deepest floor (`DELVE.value`).
+- **Empowered relics** (`persist.relicLv`, kept forever, 0–3):
+  - Stat, XP, gold and discount bonuses grow +50% per level, and helpful battle-start statuses last a turn longer.
+  - Downsides don't grow.
+  - 11 trigger-only or passive relics can't be empowered (`relicEmpowerable`).
+  - It's all applied in `relicInfo` and `discount`.
+- **Relic sets** (`RELIC_SETS`, every relic is in exactly one): Warpath, Bulwark, Fortune, Lifeblood and Arcana. Carrying 2 or 3 of a set on a company adds its bonus in `relicInfo`. The relic modal shows each relic's set and the active bonuses, and the Delve tab lists every set.
+- Achievements: Into the Deep (floor 10), Abyssal Diver (floor 50), Polished to a Shine (a relic at level 3), Matched Set (3 of one set).
+- Untuned: mark prices and set bonus sizes are first guesses. The balance bot doesn't delve, so use `scripts/delve.js`.
+
+## Depth and polish pass (Dec 2026)
+- **Bounty Board** (project `p_bounty_board`, after 30 runs; shown in the Market):
+  - It offers 3 bounties built by `makeBounty`:
+    - hunt N foes in a realm
+    - clear a realm 3 times at a tier, sometimes one above your best
+    - slay a realm's boss
+    - clear without drinking a potion
+    - reach a Delve floor
+  - Progress hooks sit in `onEnemyDeath`, `completeRun` and `nextFloor`. Rewards are paid at once: gold (minutes of current income) and Bounty Seals.
+  - The board refreshes every 30 game minutes, or sooner for 3 minutes of income.
+  - Seals (`s.seals`, reset by a collapse) buy a crate for a chosen gear slot, 2 tomes, or elixirs.
+- **Bonds** (`s.bonds`, keyed `"a-b"`): every run two adventurers finish together counts, and so do 2 Delve floors.
+  - Comrades (25) gives +3%, Sworn (80) +6% and Kindred (200) +10% damage and max HP while both march together, capped at +20% (`D.BONDS`).
+  - Applied in `makeParty`. A collapse keeps a bond only if both adventurers are kept.
+  - Shown on the Roster card.
+- **Party mutators** (`D.MUTATORS`, per company, from Rift Pressure III, in the relic window):
+  - Blood Moon: +50% enemy damage, +50% item and relic drops.
+  - Glass Road: no potions or elixirs, +40% gold.
+  - They're snapshotted into the run as `run.enemyAtk`, `run.dropMult`, `run.traitGold` and `run.noPotions`.
+- **Supplies & retreat** (party window, `p.supplies`): Health and Mana Potion thresholds, which were fixed at 35% and 20% before. Auto-retreat: after a fight, if the company is below the chosen share of total HP, it leaves with *all* its loot (no clear, no mastery).
+  - This is a company setting rather than a per-adventurer tactic, because potions were always drunk company-wide.
+  - Not used in the Delve, where falling is free.
+- **Trail finds** (`D.TRAIL_FINDS`): about one per run while walking, either realm loot, coins, a Health Potion, or a lure that brings a glint forward. Walking is also 15% faster in Act 1 realms.
+  - Bot check: walking is still about 38% of party time. Finds fill it rather than shorten it.
+- **Opportunities:**
+  - Three event chains (`strange_map`, `injured_fox`, `smugglers_crate`). A choice with `follow` plants its `chain` follow-up 2 or 3 nodes later in the same run.
+  - **Standing answers**: "Always answer … with" on any prompt, stored in `settings.oppAlways`. Matching events resolve at once without slowing the game. They're listed and can be cleared in Settings.
+- **Weather Vane** (building, revealed by 5 runite): click the weather in the sidebar to shift to the next weather or hold this one longer. It costs about 4 minutes of income and has a 10-minute game-time cooldown (`D.VANE`).
+- **Late glints** (after the first collapse): Relic Glint rolls a boss-grade relic. Echo Glint adds +1% collapse value for the run, stacking (`s.echoGlints`).
+- **QoL:**
+  - Number notation (short or scientific, `U.setNotation`) and an autosave interval in Settings.
+  - Forge sort: slot, rarity, power or newest.
+  - The gear picker shows stat changes against the equipped item.
+  - A one-time touch hint about press-and-hold.
+  - A **While you were away** summary when you come back to a tab that was hidden 3+ minutes and kept playing. It's merged into Welcome back when the gap also became Time Shards.
+
+
+Text uses one composed family, `'RR'` (`css/style.css`): Pixelify Sans for letters, and **Departure Mono** for digits and `+ % − ×` through `unicode-range`. Departure Mono is monospaced, so counters don't jitter as they tick, and 5/S and 2/Z don't look alike. VT323 is gone.
+- The digit face must be declared *after* the Pixelify face. When faces overlap, the browser uses the last one that covers a character.
+- Commas, periods and hyphens stay in Pixelify. Taking them from the monospaced font spaced out sentence punctuation.
+- Canvas text (`js/render.js`, `js/anim.js`) names `'RR'` too, so lane damage numbers match.
+- Departure Mono is pixel-perfect at multiples of 11px. Both fonts are OFL, with licenses in `fonts/*-LICENSE.txt` and credits in Settings → Credits.
 
 ## Audio (`js/sound.js`)
 A port of Riftbreakers' sound manager (which itself follows Rifthold's), using the same `audio/` files (copied from Riftbreakers).

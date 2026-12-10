@@ -125,6 +125,12 @@ RR.data = (function () {
         };
     }
 
+    // Party mutators: per-company risk toggles, unlocked with Rift Pressure III. Applied per run.
+    const MUTATORS = {
+        blood_moon: { name: 'Blood Moon', desc: 'Enemies deal 50% more damage, but items and relics drop 50% more often.', enemyAtk: 1.5, drops: 1.5 },
+        glass_road: { name: 'Glass Road', desc: 'The company carries no potions (or elixirs), but earns 40% more gold.', noPotions: true, gold: 1.4 },
+    };
+    const MUTATOR_UNLOCK = 3;   // Rift Pressure level that opens mutators
     // Riftbreakers' Rift Tiers (js/run/profile.js RIFT_TIERS), as per-company "Rift Pressure".
     const PRESSURE = [
         { name: 'None', desc: 'The rifts as you know them.', bonus: 0 },
@@ -209,6 +215,21 @@ RR.data = (function () {
     }
     const INSCRIBE_COST = { tome: 2 };
 
+    // ── Bounty Board (project): rotating goals for gold and Bounty Seals. Seals reset with a collapse. ──
+    // gold: minutes of current income paid as the reward. Rerolling costs a few minutes of income.
+    const BOUNTY = { slots: 3, refresh: 1800, rerollIncomeMin: 3, rerollMin: 300, minGold: 150 };
+    const BOUNTY_KINDS = {
+        hunt:    { weight: 40, gold: 6, seals: 1 },
+        clear:   { weight: 30, gold: 6, seals: 1 },
+        boss:    { weight: 15, gold: 8, seals: 2 },
+        careful: { weight: 15, gold: 7, seals: 1 },
+        delve:   { weight: 12, gold: 8, seals: 2 },
+    };
+    const SEAL_SHOP = {
+        slot_cache: { name: "Quartermaster's Crate", cost: 2, desc: 'An uncommon or better item for the gear slot you pick, rolled at your current act.' },
+        tomes:      { name: "Scholar's Bundle", cost: 2, desc: '2 Arcane Tomes.' },
+        elixirs:    { name: "Alchemist's Case", cost: 3, desc: '2 Loot Elixirs and 2 Battle Tonics.', res: { loot_elixir: 2, battle_tonic: 2 } },
+    };
     // Market buying: a gold sink for whatever the camp is short on (×4 the sell price).
     const BUY_MULT = 4;
     // Tavern Contracts: timed boons paid for with gold. Cost tracks your income, so they stay relevant.
@@ -218,6 +239,9 @@ RR.data = (function () {
         teamster: { name: 'Teamsters', desc: '−30% walking time', duration: 600, incomeMin: 5, min: 200 },
         medics:   { name: 'Hired Medics', desc: '+15% max HP on expeditions', duration: 600, incomeMin: 7, min: 300, unlock: 'p_field_medic' },
     };
+    // Changing an adventurer's build refunds and re-spends every skill point. Free below Lv 10, then gold.
+    const RESPEC_FREE_LEVEL = 10;
+    const respecCost = level => level < RESPEC_FREE_LEVEL ? {} : { gold: Math.round(25 * Math.pow(level, 1.6)) };
     // Tome uses besides Read Tome.
     const TOME_INSIGHT_COST = n => 3 + 2 * n;     // tomes for the nth bonus skill point
     const TOME_LORE_COST = 2;                     // tomes for a realm mastery level
@@ -239,6 +263,14 @@ RR.data = (function () {
         clumsy:      { name: 'Clumsy', desc: '−4 EVA, but +12% combat XP (learns from mistakes).', flat: { eva: -4 }, xp: 0.12, weight: 5 },
         reckless:    { name: 'Reckless', desc: '+15% damage dealt, −10% max HP.', dmg: 0.15, stat: { maxHp: -0.1 }, weight: 5 },
     };
+    // Bonds: two adventurers who finish runs together grow closer. In the same run, each bonded partner
+    // gives `bonus` damage and max HP (capped at BOND_CAP). Kept through a collapse only if both are kept.
+    const BONDS = [
+        { at: 25,  name: 'Comrades', bonus: 0.03 },
+        { at: 80,  name: 'Sworn',    bonus: 0.06 },
+        { at: 200, name: 'Kindred',  bonus: 0.10 },
+    ];
+    const BOND_CAP = 0.2;
     const APPLICANT_REROLL = n => ({ gold: Math.round(60 * Math.pow(1.5, n)) });
 
     // ── Camp jobs (Melvor-style skills trained by resting adventurers) ────────
@@ -269,6 +301,7 @@ RR.data = (function () {
         library:         { name: 'Library', sprite: 'buildings/bookcase.png', cost: { gold: 300, wood: 80, stone: 60 }, growth: 1.17, first: 'Unlocks the Scholarship camp job: adventurers at camp earn combat XP by studying.', desc: '+10% scholarship speed, +2% MAT for everyone.', reveal: { gold: 200 } },
         gathering_circle:{ name: 'Gathering Circle', sprite: 'buildings/gathering_circle.png', cost: { gold: 400, stone: 100, runite: 2 }, growth: 1.18, first: 'Raises a gathering circle that speeds companies through every realm.', desc: '−4% walking time in every realm.', reveal: { runite: 1 } },
         vault:           { name: 'Treasure Vault', sprite: 'buildings/ancient_chest.png', cost: { gold: 800, stone: 150, iron: 10 }, growth: 1.2, first: 'Builds a treasure vault that boosts all loot.', desc: '+5% loot from every source.', reveal: { iron: 3 } },
+        weather_vane:    { name: 'Weather Vane', sprite: 'buildings/beacon.png', cost: { gold: 2500, iron: 15, runite: 5 }, growth: 1.25, first: 'Raises a weather vane: shift the winds to the next weather, or hold the current one longer (Rift Weather in the sidebar).', desc: '−10% cost to shift or hold the weather, and +1 minute held.', reveal: { runite: 5 } },
         mana_well:       { name: 'Mana Well', sprite: 'buildings/mana_crystal.png', cost: { gold: 1500, runite: 10, void_essence: 3 }, growth: 1.2, first: 'Taps a mana well that empowers every spellcaster.', desc: '+8% MP regeneration, +3% MAT for everyone.', reveal: { void_essence: 1 } },
     };
 
@@ -310,8 +343,36 @@ RR.data = (function () {
         p_veteran_drills: { name: 'Veteran Drills', cost: { gold: 5000, tome: 3 }, trigger: s => avgLevel(s) >= 15, desc: '+30% combat XP for all adventurers.', log: 'Old hands teach new tricks.' },
         p_mastery_insight:{ name: 'Mastery Insight', cost: { gold: 3000, tome: 2 }, trigger: s => maxMastery(s) >= 10, desc: 'Doubles realm mastery XP.', log: 'Every corridor is starting to look familiar.' },
         p_battle_plans:   { name: 'Battle Plans', cost: { gold: 2500, tome: 1 }, trigger: s => s.stats.bossKills >= 1 || s.persist.collapses > 0, desc: 'Unlocks Tactics: simple if-then rules for each adventurer ("if a boss is present, target the boss").', log: 'Chalk diagrams cover the mess tent wall.' },
+        p_bounty_board:   { name: 'Bounty Board', cost: { gold: 1000, leather: 10 }, trigger: s => s.stats.runs >= 30, desc: 'Opens a Bounty Board in the Market: rotating goals that pay gold and Bounty Seals.', log: 'Someone nails a list of names and prices to the mess tent post.' },
         p_collapse_theory:{ name: 'Collapse Theory', cost: { void_essence: 10, gold: 5000 }, trigger: s => s.stats.bossKills >= 1, desc: 'Unlocks Rift Collapse: reset your camp for permanent Rift Shards.', log: 'The boss\'s death sends a crack through the rift itself. It could all come down.' },
     };
+    // Hints for the goals card and the Projects teasers. need(s) returns [current, target] toward the
+    // project's trigger. Keep each one in step with its trigger above (scripts/check-goals.js checks this).
+    const PROJECT_HINTS = {
+        p_field_journal:  ['Complete 2 runs.', s => [s.stats.runs, 2]],
+        p_tavern_sign:    ['Complete 3 runs.', s => [s.stats.runs, 3]],
+        p_idle_hands:     ['Let adventurers rest at camp for 20 seconds.', s => [Math.floor(s.stats.restSeconds), 20]],
+        p_second_company: ['Have 3 adventurers on your roster.', s => [s.roster.length, 3]],
+        p_squad_4:        ['Have 3 adventurers on your roster.', s => [s.roster.length, 3]],
+        p_field_medic:    ['Have a company defeated once.', s => [s.stats.wipes, 1]],
+        p_tonic_recipes:  ['Clear the first realm of the Crystal chain.', s => [s.realmStats.crystal_caves?.clears || 0, 1]],
+        p_forward_march:  ['Clear Tier 3 in any realm.', s => [maxTierCleared(s), 3]],
+        p_glint_lure:     ['Click 3 Rift Glints.', s => [s.stats.glints, 3]],
+        p_relic_rack:     ['Own 3 relics.', s => [(s.relics || []).length, 3]],
+        p_squad_5:        ['Have 6 adventurers on your roster.', s => [s.roster.length, 6]],
+        p_quartermaster:  ['Run 2 companies and have 6 adventurers.', s => [Math.min(2, s.parties.length) + Math.min(6, s.roster.length), 8]],
+        p_assemble_map:   ['Find a Map Fragment (Verdant and Crystal realms, and the first bosses).', s => [s.stats.lifetime.map_fragment || 0, 1]],
+        p_third_company:  ['Have 8 adventurers on your roster.', s => [s.roster.length, 8]],
+        p_merchant:       ['Earn 8,000 gold this run.', s => [Math.floor(s.stats.lifetime.gold || 0), 8000]],
+        p_scrying_pool:   ['Resolve 6 Opportunities.', s => [s.stats.opportunities, 6]],
+        p_resonance:      ['Run 3 companies at once.', s => [s.parties.length, 3]],
+        p_veteran_drills: ['Reach an average of Lv 15 across your roster.', s => [Math.floor(avgLevel(s)), 15]],
+        p_mastery_insight:['Reach mastery 10 in any realm.', s => [maxMastery(s), 10]],
+        p_battle_plans:   ['Defeat a boss.', s => [s.persist.collapses > 0 ? 1 : s.stats.bossKills, 1]],
+        p_bounty_board:   ['Complete 30 runs.', s => [s.stats.runs, 30]],
+        p_collapse_theory:['Defeat a boss.', s => [s.stats.bossKills, 1]],
+    };
+    for (const k in PROJECT_HINTS) Object.assign(PROJECTS[k], { hint: PROJECT_HINTS[k][0], need: PROJECT_HINTS[k][1] });
     function maxTierCleared(s) { let m = 0; for (const k in s.realmStats) m = Math.max(m, s.realmStats[k].maxTier || 0); return m; }
     function maxMastery(s) { let m = 0; for (const k in s.persist.mastery) m = Math.max(m, s.persist.mastery[k].level || 0); return m; }
     function avgLevel(s) { if (!s.roster.length) return 0; return s.roster.reduce((a, c) => a + RR.util.levelFromXp(c.xp), 0) / s.roster.length; }
@@ -378,6 +439,34 @@ RR.data = (function () {
         gas_vent: {
             kind: 'trap', title: 'Poison Vents', text: 'Green mist hisses from the floor around a gilded coffer.', safe: 1, best: 0,
             choices: [{ label: 'Hold your breath', hint: '60%: ×2.5 chest. 40%: everyone loses 12% HP', effect: { gamble: { p: 0.6, win: { chestMult: 2.5 }, lose: { healPct: -0.12 } } } }, { label: 'Back away', hint: 'Nothing', effect: {} }],
+        },
+    });
+    // Event chains: a choice with `follow` plants the named follow-up later in the same run. Entries
+    // marked `chain` only appear as follow-ups, never at random.
+    Object.assign(OPPORTUNITIES, {
+        strange_map: {
+            kind: 'npc', title: 'A Strange Map', text: 'A scrap of hide, inked with a path through these very halls and an X near the end.', safe: 1, best: 0,
+            choices: [{ label: 'Follow the map', hint: 'Its X lies further on this run', effect: { follow: 'x_marks' } }, { label: 'Sell it later', hint: 'Some gold (scaled)', effect: { gold: 30 } }],
+        },
+        x_marks: {
+            chain: true, kind: 'npc', title: 'X Marks the Spot', text: 'The map was true. The stones here are loose, and something is buried beneath.', safe: 0, best: 0,
+            choices: [{ label: 'Dig it up', hint: '80%: ×4 chest. 20%: a trap', effect: { gamble: { p: 0.8, win: { chestMult: 4 }, lose: { trap: 1.5 } } } }, { label: 'Leave it buried', hint: 'Nothing', effect: {} }],
+        },
+        injured_fox: {
+            kind: 'npc', title: 'Injured Fox', text: 'A rift-fox with a thorn in its paw watches you, too tired to run.', safe: 0, best: 0,
+            choices: [{ label: 'Tend its paw', hint: 'It might remember you later this run', effect: { follow: 'fox_returns' } }, { label: 'Leave it be', hint: 'Nothing', effect: {} }],
+        },
+        fox_returns: {
+            chain: true, kind: 'npc', title: 'The Fox Returns', text: 'The fox you helped trots out of the dark and tugs at a sleeve, then waits.', safe: 0, best: 0,
+            choices: [{ label: 'Follow the fox', hint: 'Next chest ×3, and some moonbloom', effect: { nextChestMult: 3, res: { moonbloom: 3 } } }, { label: 'Shoo it away', hint: 'Nothing', effect: {} }],
+        },
+        smugglers_crate: {
+            kind: 'npc', title: "Smuggler's Offer", text: '"Carry this crate to the far end and I\'ll make it worth your while. Don\'t open it."', safe: 1, best: 0,
+            choices: [{ label: 'Carry the crate', hint: 'A tougher fight ahead, then a drop-off', effect: { extraCombat: 1.3, follow: 'smugglers_drop' } }, { label: 'Refuse', hint: 'Nothing', effect: {} }],
+        },
+        smugglers_drop: {
+            chain: true, kind: 'npc', title: 'The Drop-off', text: 'A hooded figure waits by a cold brazier, hand out for the crate.', safe: 0, best: 1,
+            choices: [{ label: 'Hand it over', hint: 'Big gold (scaled)', effect: { gold: 140 } }, { label: 'Keep it and open it', hint: 'A rare item, and a fight', effect: { item: 'rare', battle: true } }],
         },
     });
     // Riftbreakers events: { title, text, realms?, choices: [{ label, effect: { gold, xp, healPct, item, relic, memberStatMods, loseItem, battle }, resultText }] }
@@ -456,9 +545,30 @@ RR.data = (function () {
         challenge_all: { name: 'No Excuses', desc: 'Complete every Rift Challenge.', test: s => Object.keys(CHALLENGES).every(k => s.persist.challenges?.[k]) },
         sever_1:     { name: 'Cut Loose', desc: 'Sever the Anchor.', test: s => (s.persist.severs || 0) >= 1 },
         sever_3:     { name: 'Driftwalker', desc: 'Drop the anchor in 3 different sites.', test: s => Object.keys(s.persist.sites || {}).length + (s.persist.site ? 1 : 0) >= 3 },
+        delve_10:    { name: 'Into the Deep', desc: 'Reach floor 10 of the Deep Delve.', test: s => (s.persist.delve?.best || 0) >= 10 },
+        delve_50:    { name: 'Abyssal Diver', desc: 'Reach floor 50 of the Deep Delve.', test: s => (s.persist.delve?.best || 0) >= 50 },
+        empowered:   { name: 'Polished to a Shine', desc: 'Fully empower a relic.', test: s => Object.values(s.persist.relicLv || {}).some(v => v >= RELIC_EMPOWER.max) },
+        relic_set:   { name: 'Matched Set', desc: 'Carry 3 relics of one set on a company.', test: s => s.parties.some(p => { const n = {}; for (const k of p.relics || []) { const x = RELIC_SET_OF[k]; if (x) n[x] = (n[x] || 0) + 1; } return Object.values(n).some(v => v >= 3); }) },
         opps_50:     { name: 'Decisive', desc: 'Answer 50 Opportunities yourself (lifetime).', test: (s, L) => L.opps >= 50 },
     };
 
+    // ── Realm mastery milestones: each realm's own perks, read from persist.mastery (so kept forever) ──
+    const MASTERY_PERKS = [
+        { at: 10, key: 'chest',  name: 'Trailwise',        desc: 'One extra chest on every run here.' },
+        { at: 25, key: 'elite',  name: 'Hunting Grounds',  desc: 'Every run here has at least one elite pack (better item and relic drops).' },
+        { at: 50, key: 'opp',    name: 'Second Sight',     desc: 'Up to two Opportunities on every run here.' },
+        { at: 75, key: 'stamina',name: 'Old Haunts',       desc: 'Runs here cost 25% less stamina.' },
+        { at: 99, key: 'master', name: 'Realm Master',     desc: '+25% loot here.' },
+    ];
+    // ── Trail finds: small things picked up while walking between encounters ──
+    // rate: chance per walking second (about one find per run). EARLY_WALK: walking-speed bonus in Act 1.
+    const TRAIL = { rate: 0.09, earlyWalk: 1.15 };
+    const TRAIL_FINDS = {
+        forage: { weight: 55, text: 'Foraged along the trail' },
+        coins:  { weight: 30, text: 'A dropped coin pouch' },
+        potion: { weight: 10, text: 'A lost satchel with a Health Potion' },
+        lure:   { weight: 5,  text: 'Something glints in the grass' },
+    };
     // ── Rift Weather: a rotating world modifier (10–15 game minutes each) ───
     // chains: limited to those realm chains (omit = everywhere). fx drives the lane visuals.
     const WEATHER = {
@@ -471,7 +581,9 @@ RR.data = (function () {
         rift_fog:      { name: 'Rift Fog', desc: 'Walking is 15% slower, but chests hold 50% more.', weight: 8, walk: 1.15, chest: 1.5, fx: { tint: 'rgba(150,150,160,0.06)', fog: 'rgba(190,190,205,' } },
         ember_wind:    { name: 'Ember Wind', desc: 'Everyone hits 10% harder: your adventurers and their enemies.', weight: 8, dmg: 1.1, enemyAtk: 1.1, fx: { particle: 'ember', tint: 'rgba(255,120,40,0.06)' } },
     };
-    const DAY_LENGTH = 480;   // game seconds per day/night cycle on the lanes
+    const DAY_LENGTH = 480;
+    // Weather Vane: shift to the next weather now, or hold this one longer. Cost tracks income, so it stays a choice.
+    const VANE = { cooldown: 600, holdSeconds: 300, incomeMin: 4, min: 400 };   // game seconds per day/night cycle on the lanes
 
     // ── Rift Glints (golden cookies) & Collapse tree ─────────────────────────
     const GLINTS = {
@@ -479,6 +591,9 @@ RR.data = (function () {
         windfall:   { weight: 30, name: 'Windfall', desc: 'Instant gold (≈90s of income)' },
         second_wind:{ weight: 20, name: 'Second Wind', desc: 'All adventurers restore full stamina' },
         haste:      { weight: 10, name: 'Rift Haste', desc: 'Parties move ×2 speed for 45s', duration: 45 },
+        // After the first collapse:
+        relic:      { weight: 6, late: true, name: 'Relic Glint', desc: 'A relic, as if from a boss' },
+        echo:       { weight: 10, late: true, name: 'Echo Glint', desc: '+1% collapse value for the rest of this run (stacks)' },
     };
     // ── Collapse tree (the Rift Scar) ─────────────────────────────────────────
     // One branch per chain radiates from the Breach at the centre. `ring` is the distance
@@ -573,6 +688,57 @@ RR.data = (function () {
         ch_rift_tithe:    { name: 'Rift Tithe',     unlock: { boss: 'kingdom' },     goal: 'kingdom',   desc: 'Expeditions pay only 40% gold.',          malus: { gold: 0.4 },                reward: { gold: 1.2 },  rewardDesc: '+20% expedition gold' },
     };
 
+    // ── The Deep Delve: an endless descent for one company at a time (after the first collapse) ──
+    // Floor F uses a realm the company has cleared this run, at a tier picked so enemy HP grows ×hpGrowth
+    // per floor whatever the realm. Floors never end; a delve ends when the company falls or retreats,
+    // with all loot kept. Reaching a floor for the first time ever pays Delve Marks (persist.delve).
+    const DELVE = {
+        unlockCollapses: 1, stamina: 30, band: 5, eliteEvery: 5, bossEvery: 10,
+        startPower: 0.5,          // floor 1 matches Wild Frontiers Tier 1
+        hpGrowth: 1.12,           // enemy HP per floor (damage follows the tier curve, about ×1.07)
+        floorHeal: 0.1,           // share of max HP restored between floors (knocked-out members get up)
+        oppChance: 0.15,
+        marks: f => 1 + Math.floor(f / 10),   // first time a floor is reached
+        value: 2,                 // collapse value per floor of your deepest delve
+    };
+    // Delve Mark upgrades (persist.delve.upgrades). Kept through collapse and sever.
+    const DELVE_UPGRADES = {
+        dv_lantern: { name: "Delver's Lantern", max: 5, cost: l => 3 + l * 3, desc: l => `+15% loot and gold in the Delve per level (${l * 15}%)` },
+        dv_bedroll: { name: 'Bedroll Camps', max: 3, cost: l => 4 + l * 4, desc: l => `Heal ${Math.round(100 * (0.1 + 0.1 * l))}% of max HP between floors (base 10%)` },
+        dv_pitons:  { name: 'Rope & Pitons', max: 6, cost: l => 5 + l * 5, desc: l => `Start each delve up to ${l * 5} floors down (never past your best − 5)` },
+        dv_satchel: { name: 'Deep Satchel', max: 2, cost: l => 6 + l * 6, desc: l => `+${l} potion carry in the Delve` },
+    };
+    // One-off purchases with Delve Marks.
+    const DELVE_CACHES = {
+        rare:      { name: 'Rare Cache', cost: 4, rarity: 'rare', desc: 'A random rare item, rolled at your current act.' },
+        legendary: { name: 'Legendary Cache', cost: 14, rarity: 'legendary', desc: 'A random legendary item, rolled at your current act.' },
+    };
+    // Empowering a relic (persist.relicLv, kept forever): stat and gold/XP/discount bonuses grow +50% per
+    // level, and helpful battle-start statuses last a turn longer. Downsides never grow. Relics that only
+    // trigger effects or grant passives can't be empowered.
+    const RELIC_EMPOWER = { max: 3, step: 0.5, cost: l => 4 * (l + 1) };
+    const HARMFUL_STATUS = new Set(['slow', 'poison', 'burn', 'stun', 'sleep', 'doom']);
+    function relicEmpowerable(r) {
+        if (!r) return false;
+        return Object.values(r.statMods || {}).some(v => v > 0) || (r.xpMult || 1) > 1 || (r.goldMult || 1) > 1 || (r.shopDiscount || 0) > 0
+            || (r.battleStart && !HARMFUL_STATUS.has(r.battleStart.status));
+    }
+    // Relic sets: carrying 2 (or 3) relics of one set on a company adds the set bonus to every member.
+    const RELIC_SETS = {
+        warpath:   { name: 'Warpath', relics: ['whetstone', 'focus_crystal', 'glass_sigil', 'heavy_crown', 'hunting_horn', 'war_banner', 'riftheart_shard'],
+            bonus: { 2: { statMods: { atk: 3, mat: 3 } }, 3: { statMods: { atk: 3, mat: 3, spd: 1 } } }, desc: { 2: '+3 ATK and MAT', 3: 'another +3 ATK and MAT, +1 SPD' } },
+        bulwark:   { name: 'Bulwark', relics: ['iron_ration', 'stone_heart', 'titans_belt', 'bulwark_sigil', 'silver_veil', 'bramble_crown'],
+            bonus: { 2: { statMods: { def: 3, mdf: 3, maxHp: 10 } }, 3: { statMods: { maxHp: 25 } } }, desc: { 2: '+3 DEF and MDF, +10 max HP', 3: 'another +25 max HP' } },
+        fortune:   { name: 'Fortune', relics: ['merchants_seal', 'lucky_coin', 'gamblers_crown', 'trophy_belt', 'tome_of_ages', 'scholars_tome'],
+            bonus: { 2: { goldMult: 1.15 }, 3: { xpMult: 1.15 } }, desc: { 2: '+15% battle gold', 3: '+15% battle XP' } },
+        lifeblood: { name: 'Lifeblood', relics: ['verdant_charm', 'leech_fang', 'executioners_mark', 'phoenix_feather', 'last_stand_idol', 'oath_of_the_fallen', 'martyrs_locket', 'bloodied_banner'],
+            bonus: { 2: { statMods: { maxHp: 12, def: 2 } }, 3: { statMods: { eva: 4 } } }, desc: { 2: '+12 max HP, +2 DEF', 3: '+4 EVA' } },
+        arcana:    { name: 'Arcana', relics: ['soul_lantern', 'mana_font', 'crown_of_insight', 'swift_boots', 'featherweight', 'beast_whistle', 'hunters_perch'],
+            bonus: { 2: { statMods: { maxMp: 10, mat: 2 } }, 3: { statMods: { mpRegen: 1 } } }, desc: { 2: '+10 max MP, +2 MAT', 3: '+1 MP per turn' } },
+    };
+    const RELIC_SET_OF = {};
+    for (const k in RELIC_SETS) for (const r of RELIC_SETS[k].relics) RELIC_SET_OF[r] = k;
+
     // ── Sever the Anchor: the second reset layer. Echo upgrades survive every sever. ──
     // band groups the cards in the UI (1 cheap, 2 mid, 3 rule-breakers).
     const ANCHOR_UPGRADES = {
@@ -606,8 +772,8 @@ RR.data = (function () {
     const severGainFor = shards => Math.floor(3 * Math.sqrt(Math.max(0, shards) / 100));
 
     return {
-        RESOURCES, RESOURCE_ORDER, CHAINS, CHAIN_ORDER, ACT_MODS, REALMS, REALM_ORDER, MAX_TIER, tierMods, PRESSURE, DROPS, RARITY_BY_ACT, RELIC_BY_SOURCE,
-        RECIPES, TIER_REQ, itemPower, itemTier, enchantCost, MAX_ENCHANT, GEAR_AFFIXES, AFFIX_COUNT, rerollCost, INSCRIBE_COST, BUY_MULT, CONTRACTS, TOME_INSIGHT_COST, TOME_LORE_COST, TRAITS, APPLICANT_REROLL, JOBS, POTIONS, BUILDINGS, PROJECTS, OPPORTUNITIES, REALM_EVENTS,
-        CAMP_SECTIONS, CAMP_TIERS, campTierCost, ACHIEVEMENTS, BEASTS, BEAST_MAX_LEVEL, beastTrainCost, WEATHER, DAY_LENGTH, GLINTS, COLLAPSE_UPGRADES, RESONANCE, COLLAPSE_MILESTONES, milestone, CHALLENGES, ANCHOR_UPGRADES, ANCHOR_SITES, ANCHORED_REALM_BONUS, FREEFALL_COLLAPSES, SEVER_MIN_SHARDS, severGainFor, maxTierCleared, maxMastery, avgLevel,
+        RESOURCES, RESOURCE_ORDER, CHAINS, CHAIN_ORDER, ACT_MODS, REALMS, REALM_ORDER, MAX_TIER, tierMods, PRESSURE, MUTATORS, MUTATOR_UNLOCK, DROPS, RARITY_BY_ACT, RELIC_BY_SOURCE,
+        RESPEC_FREE_LEVEL, respecCost, RECIPES, TIER_REQ, itemPower, itemTier, enchantCost, MAX_ENCHANT, GEAR_AFFIXES, AFFIX_COUNT, rerollCost, INSCRIBE_COST, BUY_MULT, BOUNTY, BOUNTY_KINDS, SEAL_SHOP, CONTRACTS, TOME_INSIGHT_COST, TOME_LORE_COST, TRAITS, BONDS, BOND_CAP, APPLICANT_REROLL, JOBS, POTIONS, BUILDINGS, PROJECTS, OPPORTUNITIES, REALM_EVENTS,
+        TRAIL, TRAIL_FINDS, MASTERY_PERKS, CAMP_SECTIONS, CAMP_TIERS, campTierCost, ACHIEVEMENTS, BEASTS, BEAST_MAX_LEVEL, beastTrainCost, WEATHER, DAY_LENGTH, VANE, GLINTS, COLLAPSE_UPGRADES, RESONANCE, COLLAPSE_MILESTONES, milestone, CHALLENGES, DELVE, DELVE_UPGRADES, DELVE_CACHES, RELIC_EMPOWER, relicEmpowerable, RELIC_SETS, RELIC_SET_OF, ANCHOR_UPGRADES, ANCHOR_SITES, ANCHORED_REALM_BONUS, FREEFALL_COLLAPSES, SEVER_MIN_SHARDS, severGainFor, maxTierCleared, maxMastery, avgLevel,
     };
 })();

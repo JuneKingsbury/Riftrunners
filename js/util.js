@@ -34,11 +34,15 @@ RR.util = (function () {
     function xpForLevel(l) { return XP_TABLE[l] || 0; }
 
     const SUFFIX = ['', 'K', 'M', 'B', 'T', 'Qa', 'Qi', 'Sx', 'Sp', 'Oc', 'No', 'Dc'];
+    // Number notation (Settings): 'short' uses K/M/B suffixes, 'sci' uses 1.23e6 from a million up.
+    let notation = 'short';
+    function setNotation(v) { notation = v === 'sci' ? 'sci' : 'short'; }
     function fmt(n, dec = 1) {
         if (n === undefined || n === null || isNaN(n)) return '0';
         const neg = n < 0; n = Math.abs(n);
         let s;
         if (n < 1000) s = (n < 10 && n % 1 !== 0) ? n.toFixed(dec) : Math.floor(n).toString();
+        else if (notation === 'sci' && n >= 1e6) s = n.toExponential(2).replace('e+', 'e');
         else {
             const tier = Math.min(SUFFIX.length - 1, Math.floor(Math.log10(n) / 3));
             const v = n / Math.pow(1000, tier);
@@ -57,5 +61,5 @@ RR.util = (function () {
         return key.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
     }
 
-    return { rand, randInt, roll, chance, pick, clamp, weighted, levelFromXp, xpForLevel, fmt, fmtTime, titleCase };
+    return { rand, randInt, roll, chance, pick, clamp, weighted, levelFromXp, xpForLevel, fmt, fmtTime, titleCase, setNotation };
 })();
